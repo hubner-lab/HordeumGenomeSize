@@ -1,8 +1,10 @@
 ---
-title: "AMOVA"
+title: "Hierarchical AMOVA"
 output: html_document
 date: "2025-01-26"
 ---
+
+Hierarchical Analysis of Molecular Variance (AMOVA) to partition genetic variation within and between populations of *H. bulbosum* and *H. spontaneum*.
 
 ```{r setup, include=FALSE}
 knitr::opts_chunk$set(echo = TRUE)
@@ -36,11 +38,11 @@ gen.dist <- bitwise.dist(my_genind,
              euclidean = T, 
              threads = 100)
 
-AMOVA <- poppr.amova(my_genind, 
+AMOVA <- poppr.amova(my_genind,
                      ~pop,
-                     ,dist = gen.dist
-                     ,within = FALSE,
-                     ,squared=FALSE,
+                     dist = gen.dist,
+                     within = FALSE,
+                     squared=FALSE,
                      quiet = TRUE,
                      threads = 100)
 AMOVA
@@ -82,15 +84,15 @@ pie_chart <- ggplot(variations, aes(x = "", y = Percentage, fill = Source)) +
   ) +
   labs(
     title = "AMOVA Results",
-    subtitle = paste("p-value =", 
+    subtitle = paste("p-value =",
                      AMOVAsignif$pvalue,
-                     "\nPhi-samples-total =", 
+                     "\nPhi-samples-total =",
                      round(AMOVA$statphi$Phi, 4))
   )
 
 # Add percentage labels
 pie_chart <-
-  pie_chart + 
+  pie_chart +
    geom_text(aes(label = sprintf("%.1f%%", Percentage)),
             position = position_stack(vjust = 0.5))
 pie_chart
@@ -104,7 +106,7 @@ AMOVA_result <-
 ```
 
 
-# Hspontaneum
+# H. spontaneum
 
 ```{r}
 # Read VCF file and convert to genind format
@@ -123,22 +125,15 @@ my_genind$strata = tabla %>% dplyr::mutate(pop = as.character(population))
 ```{r}
 # Calculate genetic distance and perform AMOVA
 # Create distance matrix properly
-#gen.dist <- dist(tab(my_genind))
-gen.dist <- bitwise.dist(my_genind, 
-             euclidean = T, 
+gen.dist <- bitwise.dist(my_genind,
+             euclidean = T,
              threads = 100)
-# Verify dimensions match
-# dim(tab(my_genind))
-# dim(as.matrix(gen.dist))
 
-# str(my_genind)
-# table(pop(my_genind))
-
-AMOVA <- poppr.amova(my_genind, 
+AMOVA <- poppr.amova(my_genind,
                      ~pop,
-                     ,dist = gen.dist
-                     ,within = FALSE,
-                     ,squared=FALSE,
+                     dist = gen.dist,
+                     within = FALSE,
+                     squared=FALSE,
                      quiet = TRUE,
                      threads = 100)
 AMOVA

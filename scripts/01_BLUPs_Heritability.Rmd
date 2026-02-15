@@ -1,11 +1,13 @@
 ---
-title: "blup"
+title: "BLUPs and Heritability Estimation"
 author: "Tal Amar"
 date: "2023-08-06"
 output:
   html_document: default
   pdf_document: default
 ---
+
+## Setup
 
 ```{r message=FALSE, warning=FALSE}
 
@@ -15,11 +17,9 @@ library(insight)
 library(inti)
 ```
 
-```{r}
-read.csv('../data/input//Barley_Collection_Field_experiment_env_data_2.csv')
-```
+## Data Cleaning and Outlier Removal
 
-# data cleaning
+Load raw field experiment data, remove controls, and flag strong outliers for exclusion.
 
 ```{r}
 
@@ -39,7 +39,7 @@ df_all$short_Tag = as.factor(df_all$short_Tag)
 df_all$season_Bl = as.factor(df_all$season_Bl)
 df_all$Block_no = as.factor(df_all$Block_no)
 # deleting block 2,4 in 2019
-# df_all = subset(df_all, !(Block_no %in% c(2, 4) & season == 2019)) 
+# df_all = subset(df_all, !(Block_no %in% c(2, 4) & season == 2019))
 
 
 lapply(traits, function(trait){
@@ -68,13 +68,9 @@ for(trait in traits){
 }
 ```
 
-# TEMP
-```{r}
-df_all %>% 
-  dplyr::group_by(season) %>%
-  dplyr::summarise_all(function(x) mean(x, na.rm = T))
+## Descriptive Statistics
 
-```
+Compute mean, range, min, max, median, and standard deviation for each trait.
 
 ```{r}
 mean_df <-
@@ -120,33 +116,9 @@ sd_df <-
     setNames(c('Trait', 'SD'))
 ```
 
-# Try to save FT by year separately
+## Heritability Estimation
 
-```{r}
-df = read.csv('../data/input//Barley_Collection_Field_experiment_env_data_2.csv') %>%
-  dplyr::select(short_Tag, season, site, Block_no, flowering_time)
-keep = read.csv('../data/input/KEEP_SAMPLES_plink.list', header = F) %>%
-  dplyr::mutate(V1 = paste0('HS', gsub('_', '', V1)))
-
-df2 <-
-  df %>%
-    dplyr::filter(season == 2021) %>%
-    dplyr::group_by(short_Tag) %>%
-    dplyr::summarise(flowering_time = mean(flowering_time, na.rm = T)) %>%
-    dplyr::filter(short_Tag %in% keep$V1)
-all(df2$short_Tag == keep$V1)
-
-df2 %>%
-  dplyr::select(flowering_time) %>%
-  fwrite('../../EnvNew/THINNED/data/PREDICTORS_ft_2021.tsv', sep = '\t', col.names = T, row.names = F, quote = F)
-df2 %>%
-  dplyr::select(flowering_time) %>%
-  dplyr::mutate(flowering_time = flowering_time %>% scale) %>%
-  fwrite('../../EnvNew/THINNED/data/PREDICTORS_ft_2021_scale.tsv', sep = '\t', col.names = T, row.names = F, quote = F)
-
-```
-
-# guy calculation
+Estimate broad-sense heritability using variance components from mixed models.
 
 ## herit fun
 
@@ -200,16 +172,9 @@ herit_calc <- function(df_all,phenotypes,colorPheno_vec,choose2color){
 
 ```
 
-## h\^2 calc
+## Compute Heritability
 
 ```{r}
-
-# "cm_1000gdd","ProteinAsis.","StarchAsis.","BetaglucansAsis.","FiberAsis."
-
-## mising
-# 2019 - no.of.spiklets
-# 2020 - plant biomass,Awn_length,flag_length,no.of.spiklets,grain_weight,number_of_grains,Grain_per_spike
-# 2021 - plant biomass,flag_length,number_of_grains,Grain_per_spike
 
 color_vec = c("flowering_time")
 colorPick = c("#439AD4","#D8B55E")
@@ -255,27 +220,9 @@ ggplot(herit_df, aes(x=reorder(pheno,heritability),y=heritability))+
 herit_df %>% dplyr::arrange(desc(heritability))
 ```
 
-# inti calculation
+## BLUP Estimation
 
-```{r eval=FALSE, include=FALSE}
-hr = H2cal(data = df_all, 
-      trait="flowering_time",
-      gen.name = "short_Tag",
-      rep.n = 11,
-      fixed.model = "0 +short_Tag+(1|season_Bl)",
-      random.model = "1 +(1|short_Tag)+(1|season_Bl)")
-
-hr
-df <-
-  data.frame(a = df.list$Plant.Biomass$Plant.Biomass,
-           b = df_all %>% dplyr::group_by(short_Tag) %>% dplyr::summarise(trait = mean(Plant.Biomass, na.rm = T)) %>% .$trait
-           )
-
-ggplot(df, aes(b, a)) +
-  geom_point()
-```
-
-# Blup_calc fun
+Define the BLUP extraction function using mixed-effects models.
 
 ```{r}
 blup_calc <- function(df_all, phen_name){
@@ -312,11 +259,11 @@ blup_calc <- function(df_all, phen_name){
 
 ```
 
-# blup
+## Compute BLUPs and Derived Traits
+
+Extract BLUPs for all traits, impute missing values, and compute derived phenotypes (harvest index, spike density, growth rate).
 
 ```{r}
-# index_blup = blup_calc(df_all,"IndexCenterd")
-# fiber_blup = blup_calc(df_all,"FiberCenterd")
 sampls = read.table('../data/input/samples.list')$V1
 
 df_all <-
@@ -360,27 +307,9 @@ df.res %>%
   write.table('../data/input/GWAS_all_traits_FiltredOuliers.tsv', sep = '\t', col.names = T, row.names = F, quote = F)
 ```
 
-# normality check
+## Supplementary Table: Raw Phenotypes
 
-```{r}
-# p1 = ggplot(index_blup, aes(x=IndexCenterd)) +
-#   geom_histogram(aes(y=..density..),position="identity", alpha=0.5, colour = "white")+
-#   geom_density(alpha=0, fill="white")+
-#   geom_vline(data=index_blup, aes(xintercept=mean(IndexCenterd,na.rm = TRUE)),linetype="dashed",colour = "#FF3721")+
-#   geom_vline(data=index_blup, aes(xintercept=mean(IndexCenterd,na.rm = TRUE)-sd(IndexCenterd,na.rm = TRUE)),linetype="dashed")+
-#   geom_vline(data=index_blup, aes(xintercept=mean(IndexCenterd,na.rm = TRUE)+sd(IndexCenterd,na.rm = TRUE)),linetype="dashed")+
-#   theme_classic(base_size = 18)+
-#   ylab("Density")+
-#   xlab("BLUPs")+
-#   theme(plot.title = element_text(hjust = 0.5))
-# p1
-
-shapiro.test(index_blup$IndexCenterd)
-hist(index_blup$IndexCenterd)
-
-```
-
-# Prepare raw table for Supp
+Export raw phenotypic measurements for the supplementary materials.
 
 ```{r}
 dt = fread('../data/input//Barley_Collection_Field_experiment_env_data_2.csv')

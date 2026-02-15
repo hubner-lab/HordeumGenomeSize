@@ -1,5 +1,5 @@
 ---
-title: "tmp"
+title: "Geographic Visualization of Population Structure"
 author: "Evgenii Potapenko"
 date: "2025-06-30"
 output: html_document
@@ -21,10 +21,6 @@ library(magrittr)
 # INPUTS
 
 ```{r}
-
-# args = commandArgs(trailingOnly=TRUE)
-# Print the command that called the R script
-					# message(paste("Rscript called with:", commandArgs()[1], paste(args, collapse = " ")))
 
 #################################
 # SPONTANEUM
@@ -102,34 +98,6 @@ FUN_pie_map <- function(samples,
     dplyr::left_join(trait, by = 'site') %>% # Join with trait
     dplyr::rename(trait = colnames(trait)[2])
   
-  # Function to scale TajimaD values to consistent radius range
-#   scale_tajima_to_radius <- function(tajima_values, 
-# 				    input_range = c(-1, 1),     # Known TajimaD range
-# 				    output_range = c(0.3, 1.5)) { # Desired radius range
-# 	 
-# 	 # Linear scaling formula: (x - min_in) / (max_in - min_in) * (max_out - min_out) + min_out
-# 	 scaled_values <- (tajima_values - input_range[1]) / 
-# 		                  (input_range[2] - input_range[1]) * 
-# 				                   (output_range[2] - output_range[1]) + 
-# 						                    output_range[1]
-# 							    
-# 							    return(scaled_values)
-#   } 
-# 
-#   # Apply consistent scaling to trait values
-#    clusters.by.pop$trait_scaled <- scale_tajima_to_radius(clusters.by.pop$trait, 
-# 						  #trait_input_range, 
-# 						  #trait_output_range
-#    						  c(-1,1),
-# 						  c(0.01, 0.2)
-#    							) 
-#   # Get extent of the raster
-#   ext <- extent(raster_layer) # for extracting boarders of GIS
-  
-#  message(trait %>% str) 
- # message(trait[[2]] %>% range)
-  # return(clusters.by.pop)
-
   # Plot
   gPlot <-
     ggplot() +
@@ -148,21 +116,12 @@ FUN_pie_map <- function(samples,
                           cols = grep('C[0-9]+', colnames(clusters), value = T),
                           color = 'black',
                           alpha = pie_alpha
-                          #,pie_scale = pie.size
-                          ) + 
-	#geom_scatterpie_legend(clusters.by.pop$trait, x = ext@xmin, y = ext@ymin, n=3) + #  labeller=function(x) 1000*x^2)
+                          ) +
       scale_fill_manual(values = colors) +
-      # ID
-      
-       # geom_text(data = clusters.by.pop,
-                 # aes(x = longitude, y = latitude, label = round(trait, 2) ),
-                 # color = 'white',
-                 # size = 2) +
 
       theme_bw() +
       labs(fill  = legend_pie_title) +
-      theme(legend.position = legend_position) #+
-      # geom_scatterpie_legend(clusters.by.pop$trait, x = legend_position_pie.x, y = legend_position_pie.y)
+      theme(legend.position = legend_position)
   
   # Add labels
   if(pop.labels){ 
@@ -222,10 +181,9 @@ pi_diversity_join <-
 ################################# MAIN
 # Load raster stack from qs object
 raster_layer <- brick(RASTER_LAYER)
-					message(raster_layer %>% str)
 # Load SAMPLES
 samples <- fread(SAMPLES,
-                 colClasses = c("site" = "character", 
+                 colClasses = c("site" = "character",
                                 'sample' = 'character',
                                 'latitude' = 'numeric',
                                 'longitude' = 'numeric'))
@@ -253,7 +211,7 @@ gDiversity <-
                 ibd.line_alpha = IBD_ALPHA,
                 ibd.line_color = IBD_COLOR,
 
-                trait = pi_diversity_join %>% 
+                trait = pi_diversity_join %>%
                   dplyr::filter(species == 'HS') %>%
                   dplyr::select(site, PI_scaled),
                 pie.size = PIE_SIZE,
@@ -262,7 +220,6 @@ gDiversity <-
 
                 pallete_num = PALLETE_MAP,
                 pallete_reverse = PALLETE_MAP_reverse
-    #TODO make legend properly, maybe on top
     )
 gDiversity
 ```
@@ -270,7 +227,7 @@ gDiversity
 ## Bulbosum
 
 ```{r dpi = 300}
-# SPONTANEUM
+# BULBOSUM
 SAMPLES = '/data/PopGenPipe/0_GS_Bulbosum_results/Metadata_filtered_arranged.tsv'
 CLUSTERS = '/data/PopGenPipe/0_GS_Bulbosum_results/tables/SNMF_clusters_K3.tsv'
 RASTER_LAYER = '/data/PopGenPipe/0_GS_Bulbosum_results/intermediate/Climate_present_RasterStack.grd'
@@ -281,10 +238,9 @@ TAJIMA = '/data/PopGenPipe/0_GS_Bulbosum_results/tables/TajimaD.tsv'
 ################################# MAIN
 # Load raster stack from qs object
 raster_layer <- brick(RASTER_LAYER)
-					message(raster_layer %>% str)
 # Load SAMPLES
 samples <- fread(SAMPLES,
-                 colClasses = c("site" = "character", 
+                 colClasses = c("site" = "character",
                                 'sample' = 'character',
                                 'latitude' = 'numeric',
                                 'longitude' = 'numeric'))
@@ -312,7 +268,7 @@ gDiversity_HB <-
                 ibd.line_alpha = IBD_ALPHA,
                 ibd.line_color = IBD_COLOR,
 
-                trait = pi_diversity_join %>% 
+                trait = pi_diversity_join %>%
                   dplyr::filter(species == 'HS') %>%
                   dplyr::select(site, PI_scaled),
                 pie.size = PIE_SIZE,
@@ -321,7 +277,6 @@ gDiversity_HB <-
 
                 pallete_num = PALLETE_MAP,
                 pallete_reverse = PALLETE_MAP_reverse
-    #TODO make legend properly, maybe on top
     )
 gDiversity_HB
 

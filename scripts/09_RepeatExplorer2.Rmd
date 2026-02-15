@@ -1,0 +1,150 @@
+---
+title: "RepeatExplorer2 LTR Estimation"
+author: "Evgenii Potapenko"
+date: "2025-12-17"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+library(tidyverse)
+library(ggplot2)
+library(data.table)
+library(dplyr)
+library(stringr)
+```
+
+
+# Saturation Analysis
+
+Clusters
+
+```{r}
+files_fair = list.files('/data/TE/TEcount/TEST_fairsampling', pattern = '^CLUSTER_TABLE.csv', recursive = T, full.names = T)
+# Drop single
+samplesize_fair = files_fair %>% str_extract('sampled([0-9]+)', group = 1) %>% as.numeric
+```
+
+CLUSTER
+
+```{r}
+dt_fair <-
+  sapply(files_fair, function(f) {
+    fread(cmd = paste(
+      "cat", f,
+      "| grep LTR",
+      "| grep -P \'^[0-9]+\t\'"
+    ), header = F, sep = '\t')$V3 %>% 
+      sum 
+  }) %>%
+      setNames(paste0(samplesize_fair / 1e6, 'M'))  %>%
+    enframe %>%
+      setNames(c('Samplesize', 'value')) %>%
+     dplyr::mutate(Samplesize_N = samplesize_fair,
+                   LTR_portion = value / Samplesize_N
+                ) %>%
+  dplyr::arrange(Samplesize_N)
+```
+# Saturation Plot
+
+```{r}
+(gSaturation <-
+  dt_fair %>%
+    dplyr::mutate(Samplesize = factor(Samplesize, levels = Samplesize %>% unique)) %>%
+    ggplot(aes(x = Samplesize, y = LTR_portion, group = 1)) +
+      geom_point() +
+      geom_line() +
+      theme_bw() +
+      labs(y = 'LTR portion', x = 'Sample size')
+)
+
+ggsave('../results/plots/RE2_saturation.svg',
+       device = svglite::svglite,
+       units = "in",              # "in", "cm" or "mm"
+       bg = "transparent")       # transparent background
+```   
+
+# By samples
+
+```{r}
+files_compare = list.files('../../TEcount/RE2_out/', pattern = '^CLUSTER_TABLE.csv', recursive = T, full.names = T)
+samplenames = files %>% str_extract('\\/\\/([0-9]+_[0-9]+)_', group = 1)
+samplesize = 1800000
+
+f = files_compare[1]
+samples_compare_dt <-
+  sapply(files_compare, function(f) {
+    fread(cmd = paste(
+      "cat", f,
+      "| grep LTR",
+      "| grep -P \'^[0-9]+\t\'"
+    ), header = F, sep = '\t', quote = "")$V3 %>% 
+      sum 
+  }) %>%
+      setNames(samplenames)  %>%
+    enframe %>%
+      setNames(c('Genotype', 'value')) %>%
+     dplyr::mutate(Samplesize_N = samplesize,
+                   LTR_portion = value / Samplesize_N
+                ) %>%
+  dplyr::arrange(Samplesize_N)
+
+samples_compare_dt <-
+  samples_compare_dt %>%
+    dplyr::mutate(Genotype =   case_when(Genotype == '2_15' ~ '02_15',
+                                              Genotype == '6_16' ~ '06_16',
+                                              Genotype == '7_15' ~ '07_15',
+                                              Genotype == '8_16' ~ '08_16',
+                                              Genotype == '9_16' ~ '09_16',
+                                              T ~ Genotype
+                                              ),
+                LTR_raw_RE2 = value * 150)
+```
+
+
+## Load dnaPipeTE result
+
+```{r}
+convert_normalize_TotalDNA <- function(TEsize, hapGSbp, readlen=150, sample = 1e6){
+   multiplyF = hapGSbp / (readlen * sample)
+   return(TEsize * multiplyF)
+}
+```
+
+```{r}
+SponPhenGS = fread('/data/GenomeSize/results/tables/SponPhenGS.tsv')
+
+SponPhenGS_sub <-
+  SponPhenGS %>% 
+    dplyr::filter(Genotype %in% samples_compare_dt$Genotype) %>% 
+    left_join(samples_compare_dt, by = 'Genotype')
+
+SponPhenGS_sub <-
+  SponPhenGS_sub %>%
+    dplyr::mutate(LTR_total_RE2 = convert_normalize_TotalDNA(LTR_raw_RE2, GS_Mean_bp, sample = 1.8e6),
+                LTR_total_RE2_Mbp = LTR_total_RE2 / 1e6)
+
+```
+
+## Correlation
+
+```{r}
+(gCompare <-
+  SponPhenGS_sub %>%
+    ggplot(aes(LTR_total_Mbp, LTR_total_RE2_Mbp, label = Genotype)) +
+      geom_point() +
+      ggrepel::geom_label_repel() +
+      geom_smooth(method = 'lm') +
+      ggpubr::stat_cor() +
+      theme_bw() +
+      labs( x = 'LTR total by dnaPipeTE pipeline (Mbp)',
+            y = 'LTR total by RepeatExplorer2 pipeline (Mbp)')
+)
+
+ggsave('../results/plots/Compare_RE2_and_dnaPipeTE.svg',
+       device = svglite::svglite,
+       units = "in",              # "in", "cm" or "mm"
+       bg = "transparent"       # transparent background
+)
+```
+

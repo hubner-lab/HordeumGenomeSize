@@ -1,0 +1,476 @@
+---
+title: "TE Divergence Landscape"
+author: "Evgenii Potapenko"
+date: "2025-05-28"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+library(ggplot2)
+library(data.table)
+library(dplyr)
+library(tidyverse)
+library(gridExtra)
+library(wesanderson)
+```
+
+
+# Repeat Masker
+
+## FUN
+
+```{r}
+create_repeat_landscape <- function(divsum_file, 
+                                    genome_size = NULL, 
+                                   families_to_plot = NULL,
+                                   title = "Repeat Landscape", 
+                                   colors = NULL,
+                                   width = 10, height = 6,
+                                   use_time_scale = FALSE,
+                                   substitution_rate = 1.3e-8) {
+  
+  # Load required libraries
+  if (!require(ggplot2)) stop("ggplot2 package is required")
+  if (!require(dplyr)) stop("dplyr package is required")
+  if (!require(tidyr)) stop("tidyr package is required")
+  if (!require(RColorBrewer)) stop("RColorBrewer package is required")
+  
+  # Helper function to format genome size
+  format_genome_size <- function(size) {
+    if (size >= 1e9) {
+      paste0(round(size / 1e9, 1), "Gb")
+    } else if (size >= 1e6) {
+      paste0(round(size / 1e6, 1), "Mb")
+    } else if (size >= 1e3) {
+      paste0(round(size / 1e3, 1), "kb")
+    } else {
+      paste0(size, "bp")
+    }
+  }
+  
+  # Helper function to format raw values
+  format_raw_value <- function(value) {
+    if (value >= 1e9) {
+      paste0(round(value / 1e9, 1), "Gb")
+    } else if (value >= 1e6) {
+      paste0(round(value / 1e6, 1), "Mb")
+    } else if (value >= 1e3) {
+      paste0(round(value / 1e3, 1), "kb")
+    } else {
+      paste0(round(value), "bp")
+    }
+  }
+  
+  # Helper function to format substitution rate
+  format_substitution_rate <- function(rate) {
+    if (rate >= 1e-8) {
+      paste0(round(rate * 1e9, 1), "×10⁻⁹")
+    } else {
+      paste0(format(rate, scientific = TRUE))
+    }
+  }
+  
+  # Read and parse divsum file
+  lines <- readLines(divsum_file)
+  
+  # Find the header line starting with "Div"
+  header_idx <- which(grepl("^Div\\s+", lines))[1]
+  if (is.na(header_idx)) {
+    stop("Could not find header line starting with 'Div' in divsum file")
+  }
+  
+  # Parse header to get column names
+  header_line <- lines[header_idx]
+  header_parts <- unlist(strsplit(gsub("^\\s+|\\s+$", "", header_line), "\\s+"))
+  
+  # Find the start of data (after header)
+  data_start <- which(grepl("^\\s*\\d", lines))[1]
+  if (is.na(data_start)) {
+    stop("Could not find data rows in divsum file")
+  }
+  
+  # Parse the data section
+  data_lines <- lines[data_start:length(lines)]
+  data_lines <- data_lines[data_lines != "" & !is.na(data_lines)]
+  
+  # Split each line and create data frame
+  parsed_data <- lapply(data_lines, function(line) {
+    # Clean and split the line
+    line <- gsub("^\\s+|\\s+$", "", line)  # trim whitespace
+    parts <- unlist(strsplit(line, "\\s+"))
+    
+    if (length(parts) >= length(header_parts)) {  # Ensure we have enough columns
+      # Create a named vector using header information
+      data_row <- as.numeric(parts[1:length(header_parts)])
+      names(data_row) <- header_parts
+      return(as.data.frame(t(data_row), stringsAsFactors = FALSE))
+    } else {
+      return(NULL)
+    }
+  })
+  
+  # Combine all parsed data
+  repeat_data <- do.call(rbind, Filter(Negate(is.null), parsed_data))
+  
+  if (nrow(repeat_data) == 0) {
+    stop("No valid data found in divsum file")
+  }
+  
+  # Get column names excluding 'Div' (divergence column)
+  te_columns <- header_parts[header_parts != "Div"]
+  
+  # Filter TE families if specified
+  if (!is.null(families_to_plot)) {
+    te_columns <- te_columns[te_columns %in% families_to_plot]
+    if (length(te_columns) == 0) {
+      stop("None of the specified families found in divsum file")
+    }
+  }
+  
+  # Determine whether to use raw values or percentages
+  use_raw_values <- is.null(genome_size)
+  
+  # Convert data for plotting
+  plot_data_list <- list()
+  
+  for (te_col in te_columns) {
+    if (te_col %in% colnames(repeat_data)) {
+      if (use_raw_values) {
+        # Use raw values converted to Mbp
+        plot_values <- repeat_data[[te_col]] / 1e6
+      } else {
+        # Convert base pairs to percentages
+        plot_values <- (repeat_data[[te_col]] / genome_size) * 100
+      }
+      
+      plot_data_list[[length(plot_data_list) + 1]] <- data.frame(
+        divergence = repeat_data[["Div"]],
+        repeat_type = te_col,  # Use original family/subfamily name
+        value = plot_values,
+        stringsAsFactors = FALSE
+      )
+    }
+  }
+  
+  # Combine all TE family data
+  plot_data <- do.call(rbind, plot_data_list)
+  
+  # Filter out repeat types with all zero values and order by abundance
+  plot_data <- 
+    plot_data %>%
+      group_by(repeat_type) %>%
+      filter(sum(value) > 0) %>%
+      ungroup()
+  
+  # Calculate total abundance for each repeat type and create ordered factor
+  abundance_order <- 
+    plot_data %>%
+      group_by(repeat_type) %>%
+      summarise(total_abundance = sum(value), .groups = 'drop') %>%
+      arrange(desc(total_abundance)) %>%
+      pull(repeat_type)
+  
+  # Convert repeat_type to ordered factor (most abundant first for stacking order)
+  plot_data$repeat_type <- factor(plot_data$repeat_type, levels = abundance_order)
+  
+  # Convert divergence to time if requested
+  if (use_time_scale) {
+    # Convert divergence (%) to millions of years ago (Mya)
+    # Formula: Time = (Divergence/100) / (2 * substitution_rate * 1e6)
+    plot_data$time_mya <- (plot_data$divergence / 100) / (2 * substitution_rate * 1e6)
+    
+    # Define major geological eras (simplified - only major eras)
+    major_eras <- data.frame(
+      era = c("Cenozoic", "Mesozoic"),
+      start_mya = c(0, 66),
+      end_mya = c(66, 252),
+      color = c("lightblue", "lightgreen"),
+      stringsAsFactors = FALSE
+    )
+    
+    # Define important period boundaries for vertical lines
+    important_periods <- data.frame(
+      period = c("MPT", "MPWP", "Pliocene", "Miocene", "Oligocene", "Paleocene-Eocene", 
+                 "Cretaceous-Paleogene", "Jurassic-Cretaceous", "Triassic-Jurassic"),
+      boundary_mya = c(0.95, 3.2, 5.3, 23, 34, 56, 66, 145, 201),
+      stringsAsFactors = FALSE
+    )
+  }
+  
+  # Set up colors
+  n_types <- length(unique(plot_data$repeat_type))
+  if (is.null(colors)) {
+    if (n_types <= 9) {
+      colors <- RColorBrewer::brewer.pal(min(n_types, 9), "Set1")
+    } else {
+      colors <- rainbow(n_types)
+    }
+  }
+  
+  # Create the plot
+  if (use_time_scale) {
+    # Plot with time scale (Mya)
+    p <- ggplot(plot_data, aes(x = time_mya, y = value, fill = repeat_type)) +
+      geom_col(width = diff(range(plot_data$time_mya)) / length(unique(plot_data$time_mya)) * 0.8) +
+      scale_x_continuous(
+        name = "Time (Million years ago)",
+        trans = "reverse",  # Reverse so recent time is on the left
+        expand = c(0, 0),
+        breaks = seq(0,max(plot_data$time_mya), by = 1),
+      ) +
+      scale_y_continuous(
+        name = if (use_raw_values) "TE content (Mbp)" else "Percent of genome",
+        expand = c(0, 0)
+      ) +
+      scale_fill_manual(
+        name = "TE Family",
+        values = colors
+      ) +
+      labs(
+        title = title
+      ) +
+      theme_classic() +
+      theme(
+        axis.text.x = element_text(angle = 0, hjust = 0.5),
+        axis.text.y = element_text(size = 10),
+        axis.title = element_text(size = 12, face = "bold"),
+        plot.title = element_text(size = 14, face = "bold", hjust = 0.5),
+        plot.subtitle = element_text(size = 10, hjust = 0.5),
+        legend.position = "right",
+        legend.title = element_text(size = 11, face = "bold"),
+        legend.text = element_text(size = 9),
+        panel.grid.major.y = element_line(color = "grey90", size = 0.3),
+        panel.grid.minor.y = element_line(color = "grey95", size = 0.2)
+      )
+    
+    # Add geological annotations
+    max_time <- max(plot_data$time_mya)
+    max_y <- max(aggregate(value ~ time_mya, plot_data, sum)$value)
+    
+    # Add major era background bands
+    relevant_eras <- major_eras[major_eras$start_mya <= max_time, ]
+    
+    if (nrow(relevant_eras) > 0) {
+      # Adjust era boundaries to fit data range
+      relevant_eras$plot_start <- pmax(relevant_eras$start_mya, 0)
+      relevant_eras$plot_end <- pmin(relevant_eras$end_mya, max_time)
+      relevant_eras <- relevant_eras[relevant_eras$plot_start < relevant_eras$plot_end, ]
+      
+      if (nrow(relevant_eras) > 0) {
+        # Add era background rectangles
+        p <- p + geom_rect(data = relevant_eras,
+                          aes(xmin = plot_start, xmax = plot_end, 
+                              ymin = max_y * 1.02, ymax = max_y * 1.08),
+                          inherit.aes = FALSE, alpha = 0.4, 
+                          fill = relevant_eras$color)
+        
+        # Add era labels
+        relevant_eras$era_mid <- (relevant_eras$plot_start + relevant_eras$plot_end) / 2
+        p <- p + geom_text(data = relevant_eras,
+                          aes(x = era_mid, y = max_y * 1.05, label = era),
+                          inherit.aes = FALSE, size = 3.5, fontface = "bold",
+                          color = "black")
+      }
+    }
+    
+    # Add important period boundary lines (only if within data range)
+    relevant_boundaries <- important_periods[important_periods$boundary_mya <= max_time & 
+                                           important_periods$boundary_mya > 0, ]
+    
+    if (nrow(relevant_boundaries) > 0) {
+      p <- p + geom_vline(xintercept = relevant_boundaries$boundary_mya, 
+                         color = "grey50", linetype = "dashed", alpha = 0.8)
+      
+      # Add simple period labels (without Mya text)
+      p <- p + geom_text(data = relevant_boundaries,
+                        aes(x = boundary_mya, y = max_y * 0.95, label = period),
+                        inherit.aes = FALSE, size = 2.8, angle = 90, 
+                        hjust = 1, vjust = -0.5, color = "grey30",
+                        fontface = "italic")
+    }
+    
+  } else {
+    # Plot with divergence scale (%)
+    p <- ggplot(plot_data, aes(x = divergence, y = value, fill = repeat_type)) +
+      geom_col(width = 0.8) +
+      scale_x_continuous(
+        name = "Divergence from consensus (%)",
+        breaks = seq(0, max(plot_data$divergence), by = 5),
+        expand = c(0, 0)
+      ) +
+      scale_y_continuous(
+        name = if (use_raw_values) "TE content (Mbp)" else "Percent of genome",
+        expand = c(0, 0)
+      ) +
+      scale_fill_manual(
+        name = "TE Family",
+        values = colors
+      ) +
+      labs(
+        title = title
+      ) +
+      theme_classic() +
+      theme(
+        axis.text.x = element_text(angle = 0, hjust = 0.5),
+        axis.text.y = element_text(size = 10),
+        axis.title = element_text(size = 12, face = "bold"),
+        plot.title = element_text(size = 14, face = "bold", hjust = 0.5),
+        plot.subtitle = element_text(size = 11, hjust = 0.5),
+        legend.position = "right",
+        legend.title = element_text(size = 11, face = "bold"),
+        legend.text = element_text(size = 10),
+        panel.grid.major.y = element_line(color = "grey90", size = 0.3),
+        panel.grid.minor.y = element_line(color = "grey95", size = 0.2)
+      )
+  }
+  
+  # Print summary statistics
+  if (use_raw_values) {
+    total_repeats <- sum(plot_data$value)
+    
+    cat("Repeat Landscape Summary:\n")
+    cat("========================\n")
+    cat("Plotting raw values (Mbp)\n")
+    cat(sprintf("Number of TE families plotted: %d\n", length(unique(plot_data$repeat_type))))
+    cat(sprintf("Total repeat content (plotted families): %.2f Mbp\n", total_repeats))
+    cat("\nTE family/subfamily breakdown:\n")
+    
+    class_summary <- plot_data %>%
+      group_by(repeat_type) %>%
+      summarise(total_mbp = sum(value), .groups = 'drop') %>%
+      arrange(desc(total_mbp))
+    
+    for (i in 1:nrow(class_summary)) {
+      cat(sprintf("  %s: %.3f Mbp\n", class_summary$repeat_type[i], class_summary$total_mbp[i]))
+    }
+  } else {
+    total_repeats <- sum(plot_data$value) * genome_size / 100
+    repeat_percentage <- sum(plot_data$value)
+    
+    cat("Repeat Landscape Summary:\n")
+    cat("========================\n")
+    cat(sprintf("Total genome size: %s bp\n", format(genome_size, big.mark = ",")))
+    cat(sprintf("Number of TE families plotted: %d\n", length(unique(plot_data$repeat_type))))
+    cat(sprintf("Total repeat content (plotted families): %.2f%%\n", sum(plot_data$value)))
+    cat("\nTE family/subfamily breakdown:\n")
+    
+    class_summary <- plot_data %>%
+      group_by(repeat_type) %>%
+      summarise(total_pct = sum(value), .groups = 'drop') %>%
+      arrange(desc(total_pct))
+    
+    for (i in 1:nrow(class_summary)) {
+      cat(sprintf("  %s: %.3f%%\n", class_summary$repeat_type[i], class_summary$total_pct[i]))
+    }
+  }
+  
+  return(p)
+}
+```
+
+# Calculate
+
+## Bulbosum FB19 hap1
+
+```{r}
+gBulb_onlyHv <-
+  create_repeat_landscape('/data/TE/TEdivergence_REF/OnlyHv/FB19_028_3_chromlevel.hap1.fa.divsum',
+                        families_to_plot = c("LTR/Gypsy", "LTR/Copia", 'LTR/unknown'),
+                        colors = wes_palettes$Rushmore1[3:5] %>% rev,
+                        use_time_scale = T,
+                        title = 'H. bulbosum'
+                        ,substitution_rate = 1.67e-8
+                        )
+gBulb_onlyHv
+```
+
+## Spontaneum B1k
+
+```{r fig.width = 10}
+gSpon_onlyHv <-
+  create_repeat_landscape('/data/TE/TEdivergence_REF/OnlyHv/B1K-04-12_pseudomolecules_v1.fasta.divsum',
+                        families_to_plot = c("LTR/Gypsy", "LTR/Copia", 'LTR/unknown'),
+                        colors = wes_palettes$Rushmore1[3:5] %>% rev,
+                        use_time_scale = T,
+                        title = 'H. spontaneum'
+                        ,substitution_rate = 1.67e-8
+                        )
+gSpon_onlyHv
+
+
+```
+
+## Join
+
+```{r fig.height=6, dpi = 300}
+ggpubr::ggarrange(gSpon_onlyHv, gBulb_onlyHv, nrow = 2, ncol =1, common.legend = T, legend = 'right')
+ggsave(filename = '../results/plots/TEdivergence_LTR_timescale_wheatSR.svg',
+       device = svglite::svglite,
+       height = 6,     # size
+       units = "in",              # "in", "cm" or "mm"
+       bg = "transparent"       # transparent background
+)
+```
+
+
+# Non-LTR Elements
+
+## Bulbosum
+
+```{r}
+gBulb_onlyHv <-
+  create_repeat_landscape('/data/TE/TEdivergence_REF/OnlyHv/FB19_028_3_chromlevel.hap1.fa.divsum',
+                        families_to_plot = c("Simple_repeat", "TIR/CACTA", "TIR/Harbinger", "TIR/Mariner", "TIR/Mutator", "TIR/hAT", "TIR/unknown", "non-LTR_(SINE)/unknown", "unknown/unknown"),
+                        colors = c(
+  "#E41A1C",  # red
+  "#377EB8",  # blue
+  "#4DAF4A",  # green
+  "#984EA3",  # purple
+  "#FF7F00",  # orange
+  "#FFFF33",  # yellow
+  "#A65628",  # brown
+  "#F781BF"   # pink
+),
+                        use_time_scale = T,
+                        title = 'H. bulbosum'
+                        ,substitution_rate = 1.67e-8
+                        )
+gBulb_onlyHv
+```
+
+```{r fig.width = 10}
+gSpon_onlyHv <-
+  create_repeat_landscape('/data/TE/TEdivergence_REF/OnlyHv/B1K-04-12_pseudomolecules_v1.fasta.divsum',
+                        families_to_plot = c("Simple_repeat", "TIR/CACTA", "TIR/Harbinger", "TIR/Mariner", "TIR/Mutator", "TIR/hAT", "TIR/unknown", "non-LTR_(SINE)/unknown", "unknown/unknown"),
+                        colors = c(
+  "#E41A1C",  # red
+  "#377EB8",  # blue
+  "#4DAF4A",  # green
+  "#984EA3",  # purple
+  "#FF7F00",  # orange
+  "#FFFF33",  # yellow
+  "#A65628",  # brown
+  "#F781BF"   # pink
+),
+                        use_time_scale = T,
+                        title = 'H. spontaneum'
+                        ,substitution_rate = 1.67e-8
+                        )
+gSpon_onlyHv
+
+
+```
+
+## Join
+
+```{r fig.height=6, dpi = 300}
+ggpubr::ggarrange(gSpon_onlyHv, gBulb_onlyHv, nrow = 2, ncol =1, common.legend = T, legend = 'top')
+ggsave(filename = '../results/plots/TEdivergence_nonLTR_timescale_wheatSR.svg',
+       device = svglite::svglite,
+       height = 6,     # size
+       units = "in",              # "in", "cm" or "mm"
+       bg = "transparent"       # transparent background
+)
+```
+

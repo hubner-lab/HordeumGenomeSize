@@ -1,5 +1,5 @@
 ---
-title: "CrossHap"
+title: "Haplotype-Phenotype Association Analysis"
 author: "Evgenii Potapenko"
 date: "2026-02-15"
 output: html_document
@@ -18,12 +18,11 @@ library(ggpubr)
 
 
 # Crosshap tool
-https://jacobimarsh.github.io/crosshap/
+[crosshap](https://jacobimarsh.github.io/crosshap/)
 
 ## Load files
 
 ```{r}
-# install.packages("crosshap")
 library(crosshap)
 
 
@@ -58,11 +57,8 @@ HapObject <- run_haplotyping(vcf = vcf,
 
 ```{r}
 library(qs)
-# qsave(HapObject, '../intermediate/hap_object_MGmin50_minHap15.qs')
 HapObject = qread('../intermediate/hap_object_MGmin50_minHap15.qs')
 
-# Grain weight
-# qsave(HapObject, '../intermediate/hap_object_MGmin50_minHap15_GrainWeight.qs')
 HapObject$Haplotypes_MGmin50_E0.001$Indfile %>%
   dplyr::filter(hap == 'E') %>%
   .$Ind
@@ -138,17 +134,13 @@ Hap_viz <- crosshap_viz(HapObject = HapObject, epsilon = 0.001
 Hap_viz
 ggsave(filename = '../results/plots/CrossHap.svg',
        device = svglite::svglite,
-       # width = 4, 
-       # height = 10,     # размер
-       # units = "in",              # "in", "cm" или "mm"
-       bg = "transparent"       # прозрачный фон (по желанию))
+       bg = "transparent"
 )
 ```
 
 ### Phen box plot
 
 ```{r}
-# install.packages("gghalves")
 library(gghalves)
 
 df = HapObject$Haplotypes_MGmin50_E0.5$Indfile
@@ -157,15 +149,12 @@ my_colors = c('#4197d8', "#f8c120", '#413496', '#495226', '#d60b6f', '#e66519')
 ggplot(df, aes(x = hap, y = Pheno, fill = hap)) +
   geom_half_violin(side = "l", alpha = 1, width = 0.8, trim = TRUE) +
   geom_half_boxplot(side = "r", width = 0.3, alpha = 1, outlier.shape = NA) +
-  # geom_jitter(width = 0.1, alpha = 0.7, size = 1.8, color = 'black') +
   stat_compare_means(
     comparisons = list(c('0', 'E'), c('A', 'E'), c('B', 'E'), c('C', 'E'), c('D', 'E')),
     method = "wilcox.test",
     label = "p.signif"
   ) +
   scale_fill_manual(values = my_colors) +
-  # scale_fill_viridis_d(option = "plasma") +
-  # scale_color_viridis_d(option = "plasma") +
   theme_bw(base_size = 14) +
   theme(
     legend.position = "none",

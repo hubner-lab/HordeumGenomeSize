@@ -1,0 +1,230 @@
+---
+title: "RAiSD Selective Sweep Detection"
+output: html_document
+date: "2025-04-09"
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+
+library(dplyr)
+library(data.table)
+library(ggplot2)
+```
+
+
+# RAiSD Selective Sweep Scores
+
+
+```{r fig.width = 10, fig.height=3, dpi = 300}
+chromosome = 'chr3H'
+start = 110311085
+end = 116513950
+start_lower = start - 40e6
+end_upper = end + 40e6
+
+f_gt0 = '/data/PopGenPipe/0_GS_Spontaneum_results/RAiSD/gt0_nothin_noimp_full_maf01/RAiSD_Report.gt0_top100SNP_WIN200_noImp_noThin_MAF01.chr3H'
+f_gt1  = '/data/PopGenPipe/0_GS_Spontaneum_results/RAiSD/gt1_nothin_noimp_full/RAiSD_Report.gt1_top100SNP_WIN200_noImp_noThin_MAF005.chr3H'
+
+raisd_gt0 <-
+  fread(f_gt0, header = F) %>%
+    dplyr::mutate(chr = !!chromosome) %>%
+    dplyr::select(chr, V1, V7) %>%
+    setNames(c('chr', 'pos', 'mu')) %>%
+    dplyr::filter(chr == !!chromosome & pos > !!start_lower & pos < !!end_upper)
+
+raisd_gt1 <-
+  fread(f_gt1, header = F) %>%
+    dplyr::mutate(chr = !!chromosome) %>%
+    dplyr::select(chr, V1, V7) %>%
+    setNames(c('chr', 'pos', 'mu')) %>%
+    dplyr::filter(chr == !!chromosome & pos > !!start_lower & pos < !!end_upper)
+
+# Plot
+gRaisd_gt0 <-
+  raisd_gt0 %>%
+    ggplot(aes(x = pos, y = mu)) +
+      geom_point(size = 0.1) +
+      geom_vline(xintercept = c(start, end), color ='red', linetype = 'dashed') +
+      theme_bw() +
+      labs(x = 'Position')
+
+gRaisd_gt1 <-
+  raisd_gt1 %>%
+    ggplot(aes(x = pos, y = mu)) +
+      geom_point(size = 0.1) +
+      geom_vline(xintercept = c(start, end), color ='red', linetype = 'dashed') +
+      theme_bw() +
+      labs(x = 'Position')
+```
+
+# Helper Functions
+Function for collapse dt by mean value
+
+```{r}
+# Load required libraries
+library(dplyr)
+library(tidyverse)
+
+# Complex shrinking function with pop and chrom grouping
+shrink_df_complex <- function(df, n = 3, window_size = 1000000, metric_cols = NULL) {
+  # Auto-detect metric columns if not specified
+  if (is.null(metric_cols)) {
+    # Find numeric columns that aren't standard position/count columns
+    metric_cols <- setdiff(
+      names(df)[sapply(df, is.numeric)], 
+      c("BIN_START", "N_SNPS")
+    )
+  }
+  
+  df %>%
+    arrange(pop, CHROM, BIN_START) %>%  # Ensure proper ordering
+    group_by(pop, CHROM) %>%
+    mutate(
+      # Create shrinking groups within each pop-chrom combination
+      shrink_group = ceiling(row_number() / n)
+    ) %>%
+    group_by(pop, CHROM, shrink_group) %>%
+    summarise(
+      # Calculate new BIN_START (mean of the group)
+      BIN_START = as.integer(round(mean(BIN_START))),
+      # Sum N_SNPS
+      N_SNPS = sum(N_SNPS, na.rm = TRUE),
+      # Mean of all metric columns
+      across(all_of(metric_cols), ~ mean(.x, na.rm = TRUE)),
+      # Count of original windows in this group
+      n_windows = n(),
+      # New window size (n times original window size)
+      window_size = window_size * n(),
+      .groups = "drop"
+    ) %>%
+    select(CHROM, BIN_START, N_SNPS, all_of(metric_cols), pop, n_windows, window_size) %>%
+    arrange(pop, CHROM, BIN_START)
+}
+
+```
+
+
+# PI pixy
+
+```{r fig.width = 10, fig.height=3, dpi = 300}
+
+pi1 = fread('/data/PopGenPipe/0_GS_Spontaneum_results/Pi/pixy/3H.60000001-120000000_filter_hapE/pixy_pi.txt') 
+pi2 = fread('/data/PopGenPipe/0_GS_Spontaneum_results/Pi/pixy/3H.120000001-180000000_filtered_hapE/pixy_pi.txt')
+pi = rbind(pi1,pi2) %>% 
+  dplyr::filter(window_pos_1 >= 60e6)
+pi_pixy <-
+  pi %>%
+    dplyr::mutate(CHROM = paste0('chr', chromosome),
+                  BIN_START = window_pos_1,
+                  BIN_END = window_pos_2,
+                  N_SNPS = no_sites,
+                  PI = avg_pi) %>%
+    dplyr::select(CHROM, BIN_START, BIN_END, N_SNPS, PI, pop)
+
+pi_by_pops_shrinked <-
+  pi_pixy %>%
+    shrink_df_complex(n = 30) %>%
+    dplyr::filter(CHROM == 'chr3H')
+# Plot
+gPi <-
+  pi_by_pops_shrinked %>%
+    dplyr::mutate(pop = ifelse(pop == 'hapE', 'minor', 'major'))  %>%
+    ggplot(aes(x = BIN_START, y = PI, color = pop)) +
+      geom_point(size = 1) +
+      geom_line() +
+      geom_vline(xintercept = c(start, end), color ='red', linetype = 'dashed') +
+      theme_bw() +
+      labs(x = 'Position', color = 'Shared allele')
+```
+
+
+## TajimaD pixy 
+
+```{r}
+
+tajima1 = fread('/data/PopGenPipe/0_GS_Spontaneum_results/Pi/pixy/3H.60000001-120000000_filter_hapE/pixy_tajima_d.txt') 
+tajima2 = fread('/data/PopGenPipe/0_GS_Spontaneum_results/Pi/pixy/3H.120000001-180000000_filtered_hapE/pixy_tajima_d.txt')
+tajima = rbind(tajima1,tajima2) %>% 
+  dplyr::filter(window_pos_1 >= 60e6)
+
+tajima_pixy <-
+  tajima %>%
+    dplyr::mutate(CHROM = paste0('chr', chromosome),
+                  BIN_START = window_pos_1,
+                  BIN_END = window_pos_2,
+                  N_SNPS = no_sites,
+                  TajimaD = tajima_d) %>%
+    dplyr::select(CHROM, BIN_START, BIN_END, N_SNPS, TajimaD, pop)
+
+tajima_by_pops_shrinked <-
+  tajima_pixy %>%
+    shrink_df_complex(n = 30) %>%
+    dplyr::filter(CHROM == 'chr3H')
+
+gTaji <-
+  tajima_by_pops_shrinked %>%
+    dplyr::mutate(pop = ifelse(pop == 'hapE', 'minor', 'major'))  %>%
+    ggplot(aes(x = BIN_START, y = TajimaD, color = pop)) +
+      geom_line() +
+      geom_point(size = 1) +
+      geom_vline(xintercept = c(start, end), color ='red', linetype = 'dashed') +
+      theme_bw() +
+      labs(x = 'Position', color = 'Shared allele')
+```
+# Join
+
+```{r fig.width = 10, fig.height=9, dpi = 300}
+# Raisd
+raisd_gt0$gt = 'minor'
+raisd_gt0$metric = 'Selection minor allele'
+raisd_gt1$gt = 'major'
+raisd_gt1$metric = 'Selection major allele'
+
+raisd <- 
+  rbind(raisd_gt0, raisd_gt1) %>%
+  dplyr::rename(Value = mu)
+# Pi
+pi_by_pops_shrinked$metric = 'Pi diversity'
+tajima_by_pops_shrinked$metric = 'TajimaD'
+metrics_dt <-
+  rbind(pi_by_pops_shrinked %>% dplyr::select(CHROM, BIN_START, PI, pop, metric) %>% dplyr::rename(Value = PI), 
+      tajima_by_pops_shrinked %>% dplyr::select(CHROM, BIN_START, TajimaD, pop, metric) %>% dplyr::rename(Value = TajimaD)) %>%
+      setNames(raisd %>% colnames) %>%
+      dplyr::mutate(gt = ifelse(gt == 'hapE', 'minor', 'major'))
+# all in one
+metrics_full_dt <-
+  rbind(raisd, metrics_dt) %>%
+  dplyr::mutate(metric = metric %>% factor(levels = c('Selection minor allele', 'Selection major allele', 'Pi diversity', 'TajimaD'))) %>%
+  dplyr::filter(pos > range(raisd$pos)[1] & pos < range(raisd$pos)[2])
+
+
+```
+
+```{r fig.width = 8, fig.height=5, dpi = 300}
+library(wesanderson)
+library(ggrastr)
+
+metrics_full_dt %>%
+  ggplot(aes(x = pos, y = Value, color = gt)) +
+  facet_wrap(~metric, nrow = 4, ncol = 1, scales = "free_y") +
+  geom_point_rast(size = 1) +
+  geom_line(data = subset(metrics_full_dt, metric %in% c("TajimaD", "Pi diversity"))) +
+  geom_vline(xintercept = c(start, end),
+             color = wes_palettes$Rushmore1[5],
+             linetype = "dashed") +
+  theme_bw() +
+  labs(x = "Position", color = "Shared allele") +
+  scale_color_manual(values = c('#413496', '#495226') )
+
+ggsave(filename = '../results/plots/RAiSD_Pi_Tajima_region.svg',
+       device = svglite::svglite,
+       width = 8,
+       height = 6,     # size
+       units = "in",              # "in", "cm" or "mm"
+       bg = "transparent", # transparent background
+       fix_text_size = F
+       )
+```
+
+

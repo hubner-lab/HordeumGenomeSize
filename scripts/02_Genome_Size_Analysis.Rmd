@@ -1,5 +1,5 @@
 # ---
-title: "Genome_size_FinalArticalVersion"
+title: "Genome Size Analysis"
 author: "PotapenkoEugene"
 date: "7/9/2022"
 output: html_document
@@ -159,7 +159,7 @@ wes_palette(names(wes_palettes)[8])
 
 ```{r}
 # Input
-                                                    # Spontaneum
+# Spontaneum
 path_SponGS = '../data/input/Spontaneum/SponGenomeSize.xlsx'
 # path_SponPhen = '../data/input/Spontaneum/H.spotaneum_phenotypes_season2020.csv'
 path_SponPhen = '../../EnviromentAssociationBarley/data/input/GWAS_all_traits_FiltredOuliers.tsv' # Blup_func_GWAS_myTraits.Rmd
@@ -171,13 +171,13 @@ path_SponTJD = '../data/input/Spontaneum/TajimaD_WholeGenome.tsv'
 path_SponPCA = '/data/PopGenPipe/0_HSpontaneum_results/Barley_NewCall_doneFill.noH.GT.MAF0.05.MISS0.1.thin250bp_MAF0.05_MISS0.1.LD0.1.eigenvec'
 path_SponTEdiv ='../data/input/Spontaneum/01_03_landscapes_subclass_table.tsv'
 
-                                                    # Bulbosum
+# Bulbosum
 path_BulbGS = '../data/input/Bulbosum/BulbGenomeSize.xlsx'
 path_BulbPhen = '../data/input/Bulbosum/BulbosumPhenotype.xlsx'
 path_BulbPhenDTF = '../data/input/Bulbosum/BulbosumPhenotypeDaysToFlowerNew.csv'
 path_BulbPCA = '/data/PopGenPipe/0_Bulbosum_results/populations.snps.reH.S.fix.HetReplaced_MAF0.05_MISS0.3.LD0.2.eigenvec'
 
-                                                    # Common
+# Common
 PATH_ENV = '../data/input/env_soil_new_v4.csv'
 PATH_METAGEN = '../data/input/metadata_rarefied_with_alpha_diversities.dequoted.txt'
 
@@ -191,16 +191,7 @@ color_bb = wes_palettes$Darjeeling2[2]
 color_sp = wes_palettes$Royal1[2]
 
 
-# common_colors = color_random_vec(23)
-# colors_sp = common_colors + 
-# colors_bb = colors[unique(SponPhenGS$site) %in% unique(BulbPhenGS$site)]
-
-
 climvars_HSHB <- c('March', 'Precipitation', 'December', "Elevation",
-  # 'bio_01', 'bio_02', 'bio_03', 'bio_04', 'bio_05', 
-  # 'bio_06', 'bio_07', 'bio_08', 'bio_09', 'bio_10', 
-  # 'bio_11', 'bio_12', 'bio_13', 'bio_15', 'bio_16', 
-  # 'bio_19', 
   "longitude", 'latitude')
 soilvars_HSHB <- c("PHIHOX_1km", "Field_capacity", "Organic_Material", "Carbon_Total", "PHIKCL_1km", "Organic_by_weight", "Sand", "Carbon_Organic", "CECSOL_1km", "SLTPPT_1km", "Clay", "CLYPPT_1km", "SNDPPT_1km", "pH", 'Silt',  "CRFVOL_1km", "EC", "Inorganic", "Inorganic_Carbon")
 metagenomicvars_HSHB <- c("Simpson", "Shannon", "Fisher", "InvSimpson", "Observed")
@@ -227,8 +218,8 @@ plot_theme = theme_classic(base_size=12, base_family = 'Helvetica') +
 # Load/Preproc
 
 ```{r fig.width=30, fig.height=60}
-                                                    # SPONTANEUM #
-SponGS <- 
+# Spontaneum
+SponGS <-
   as.data.frame(read_xlsx(path_SponGS)) %>%
   dplyr::mutate(Genotype = paste0(substr(Genotype,3,4), '_', substr(Genotype, 5,6)))
 SponPhen <- 
@@ -247,7 +238,6 @@ Env <- fread(PATH_ENV) %>% dplyr::rename(site = Number)
 SponPhenEnv <- left_join(SponPhen, Env, by='site')
 SponPhenGS <- left_join(SponPhenEnv, SponGS, by='Genotype')
 # Filter out NA in GS_Mean
-#SponPhenGS <- SponPhenGS[!is.na(SponPhenGS$GS_Mean),] # keep as NA 
 # Order by genotype
 SponPhenGS <- SponPhenGS[order(SponPhenGS$Genotype),]
 # Add scale feature for future analysis
@@ -317,9 +307,6 @@ SponPhenGS %<>%
     left_join(SponPhenGS, by = 'site')
 
 SponPhenGS$Species <- 'H.spontaneum'
-# Load Overall Recombination 
-# SponRR = read.table('../data/LD/OverallRecombRate.tsv', header = T)
-# SponPhenGS = left_join(SponPhenGS, SponRR, by = 'site')
 
 # Load metagenomic data
 MetaSoil = PATH_METAGEN %>% read.table(sep = '\t', header = T)
@@ -350,30 +337,15 @@ MetaSoil.re <-
   dplyr::group_by(site) %>% 
   summarise_all(median) # Take median from all features
 
-# WHAT is 
-# Observed - this is the number of distinct ASV’s (unique 16S sequence that was found in our samples) in each sample. How many different ASVs are in the sample. The same as richness. 
-
-# In our datased Observed == Chao1 == ACE(but ACE with NAs)
-# so keep the simplest Observed var
-
-# Simpson: the probability of two random ASVs  taken from the sample to be the same. 
-# Simpson =i=1Rpi2, R is richness - the total number of species in the dataset, and p is the relative abundance of species i. The values range between zero, where there is only one species present.
-
-# Inverse simpson: 1/Simpson, It is the effective number of types that is obtained when the weighted arithmetic mean is used to quantify average proportional abundance of types in the dataset of interest.
-
-# Shannon:  Combines the number of species (richness) with their relative abundances (eveness). 
-# The minimum value for shannon is 0, it happens when there is no diversity - only one species. The maximum value depends on the number of individuals -  log(number of species)
-# Shannon is highly dependant on the number of reads.
-
-# Fischer: A measure for the relationship between the number of species and the abundance of each species.
+# Alpha diversity metrics: Observed (ASV richness), Shannon, Simpson, InvSimpson, Fisher
+# Observed == Chao1 in this dataset; we keep only Observed for richness
 
 # Join metagen data
 SponPhenGS %<>%
   dplyr::select(-pH) %>% # delete old pH
   left_join(MetaSoil.re, by = 'site')
 
-                                          # BULBOSUM #
-                                                        
+# Bulbosum
 BulbGS <- as.data.frame(read_xlsx(path_BulbGS))
 BulbGS <- dplyr::rename(BulbGS, Location = Site_Name)
 # Keep only uniq genotype ??? Why duplicated ???
@@ -393,13 +365,12 @@ dtf %<>%
 BulbPhenGS$Days_to_Flower = NULL
 BulbPhenGS = left_join(BulbPhenGS, dtf, by = 'Genotype')
 # Filter out NA in GS_Mean
-# BulbPhenGS <- BulbPhenGS[!is.na(BulbPhenGS$GS_Mean),] # keep it NA
 # Order by genotype
 BulbPhenGS <- BulbPhenGS[order(BulbPhenGS$Genotype),]
 # Add scale feature for future analysis
 BulbPhenGS$GS_Z <- scale(BulbPhenGS$GS_Mean)
 # GS mean haploid in bp
-BulbPhenGS$GS_Mean_bp = (BulbPhenGS$GS_Mean * DolezelFactor) / 4 #TODO is the data 4C initially?!?!?
+BulbPhenGS$GS_Mean_bp = (BulbPhenGS$GS_Mean * DolezelFactor) / 4 # divide by 4 assuming 4C measurement
 BulbPhenGS$GS_Mean_Mbp = BulbPhenGS$GS_Mean_bp / 1000000
 # PCA
 # Remove PC info
@@ -491,7 +462,7 @@ lapply(soilvars_HSHB, function(trait) BulbPhenGS[[trait]] %>% hist(main = trait)
 
 ## Change NA with mean of numeric feature
 
-!!! SKIP IT FOR NOW !!! (not really needed if we not play with linear models)
+*Note: Mean imputation is optional and only needed for linear models that require complete cases.*
 ```{r echo=FALSE}
 # In other records change NA with mean of column
 # get vect of columns with NA
@@ -693,7 +664,6 @@ JoinVar <- unique(rbind(SponPhenGS_R[c('Species', 'Coeff.Variation', 'Quartile.C
 # Add pairwose comparison for wc test
 my_comparisons <- list( c('H.bulbosum_R', "H.spontaneum_R") )
 
-#TODO make publishable
 (gCV <- ggplot(JoinVar, aes(x=Species, y=Coeff.Variation, fill=Species)) + 
   geom_boxplot() + 
   geom_point() +
@@ -725,9 +695,9 @@ ggarrange(gCV, gQCD, nrow=2, ncol=1)
 ggsave(filename = '../results/plots/CV_QCD.svg',
        device = svglite::svglite,
        width = 4, 
-       height = 10,     # размер
-       units = "in",              # "in", "cm" или "mm"
-       bg = "transparent"       # прозрачный фон (по желанию))
+       height = 10,     # size
+       units = "in",              # "in", "cm", or "mm"
+       bg = "transparent"       # transparent background
 )
 
 
@@ -742,7 +712,7 @@ Reduced sample size of HS gives slightly more significant results
 ### Distribution of GS by sites  
 
 ```{r, fig.width=16, fig.height=10, echo=FALSE, message = F, warning = F}
-                                                    # Spontaneum #
+# Spontaneum
 gSponGS <-
    SponPhenGS %>% 
     mutate(site_factor = fct_reorder(as.factor(site), GS_Mean_Mbp, na.rm = T)) %>%
@@ -769,7 +739,7 @@ gSponGS <-
 ggsave(paste0(path_plots, 
               'GS_Among_Populations_Spontaneum.png'))
 
-                                                    # Bulbosum #
+# Bulbosum
 gBulbGS <-
   BulbPhenGS %>%
       mutate(site_factor = fct_reorder(as.factor(site), GS_Mean_Mbp, na.rm = T)) %>%
@@ -802,14 +772,10 @@ ggsave(paste0(path_plots,
 
 ```
 
-Complex way to color box plots:
-https://stackoverflow.com/questions/38746315/r-colouring-boxplots-within-the-box-due-to-variables-stacked-boxplot
-
 ### Distribution of GS by sites - Spontaneum_R
 
 ```{r, dpi = 300, fig.width=16, fig.height=10, echo=FALSE, message = F, warning = F}
-#TODO make publishable
-                                                    # Spontaneum #
+# Spontaneum
 gSponGS <-
    SponPhenGS_R %>% 
     mutate(site_factor = fct_reorder(as.factor(site), GS_Mean_Mbp, na.rm = T)) %>%
@@ -831,7 +797,7 @@ gSponGS <-
               # axis.text.x = element_text(angle = 75,colour = "black",vjust = 0.5,face = "plain")
               )
 
-                                                    # Bulbosum #
+# Bulbosum
 gBulbGS <-
   BulbPhenGS_R %>%
       mutate(site_factor = fct_reorder(as.factor(site), GS_Mean_Mbp, na.rm = T)) %>%
@@ -858,9 +824,9 @@ ggsave(filename = paste0(path_plots,
               'GS_Among_Populations_HSrHB.svg'),
        device = svglite::svglite,
        width = 16, 
-       height = 10,     # размер
-       units = "in",              # "in", "cm" или "mm"
-       bg = "transparent"       # прозрачный фон (по желанию))
+       height = 10,     # size
+       units = "in",              # "in", "cm", or "mm"
+       bg = "transparent"       # transparent background
 )
 ```
 
@@ -870,7 +836,6 @@ ggsave(filename = paste0(path_plots,
 # LTR x GS correlation
 
 ```{r message=F}
-#TODO make publishable
 (gSponLTR <- ggplot(SponPhenGS, aes(x = LTR_total / 1000000, y = GS_Mean_Mbp)) + 
    geom_point(size = 3, color = wes_palettes$Rushmore1[5]) + 
    geom_smooth(method='lm', colour = wes_palettes$Rushmore1[4]) +
@@ -892,9 +857,9 @@ ggsave(filename = paste0(path_plots,
               'LTR_cor_GS_Spontaneum.svg'),
        device = svglite::svglite,
        width = 5, 
-       height = 5,     # размер
-       units = "in",              # "in", "cm" или "mm"
-       bg = "transparent"       # прозрачный фон (по желанию))
+       height = 5,     # size
+       units = "in",              # "in", "cm", or "mm"
+       bg = "transparent"       # transparent background
 )
 ```
 
@@ -927,9 +892,9 @@ ggsave(filename = paste0(path_plots,
               'Shared_Alleles_HS.svg'),
        device = svglite::svglite,
        width = 3,
-       height = 4,     # размер
-       units = "in",              # "in", "cm" или "mm"
-       bg = "transparent",      # прозрачный фон (по желанию))
+       height = 4,     # size
+       units = "in",              # "in", "cm", or "mm"
+       bg = "transparent",      # transparent background
        fix_text_size = F
 )
 ```
@@ -939,7 +904,6 @@ ggsave(filename = paste0(path_plots,
 ## HB
 
 ```{r fig.width = 4, fig.height=5, warning = F, dpi = 300}
-#TODO publish supplementary
 
 samples_dt <-
   fread('/data/PopGenPipe/0_GS_Bulbosum_results/samples_for_GS.tsv', header = F) %>%
@@ -966,9 +930,9 @@ ggsave(filename = paste0(path_plots,
               'Shared_Alleles_HB.svg'),
        device = svglite::svglite,
        width = 4, 
-       height = 5,     # размер
-       units = "in",              # "in", "cm" или "mm"
-       bg = "transparent"       # прозрачный фон (по желанию))
+       height = 5,     # size
+       units = "in",              # "in", "cm", or "mm"
+       bg = "transparent"       # transparent background
 )
 ```
 
@@ -999,7 +963,7 @@ BulbPhenGS_R <-
 col_to_keep_HS = c(climvars_HSHB, soilvars_HSHB, phenvars_HS)
 col_to_keep_HB = c(climvars_HSHB, soilvars_HSHB, phenvars_HB)
 
-                                                    # Spontaneum
+# Spontaneum
 cors_HS <-
   SponPhenGS %>% 
     dplyr::select(col_to_keep_HS, -site) %>%
@@ -1013,7 +977,7 @@ cors_HS <-
     t %>% 
     as.data.frame %>% 
     dplyr::rename_with(~c('CorHS', 'p-valueHS', 'p-valueHS_f'))
-        # Bulbosum #
+# Bulbosum
 
 cors_HB <-
   BulbPhenGS %>%  
@@ -1092,7 +1056,6 @@ cors_HSHB_format %<>%
 
 
 ```{r fig.height=5.5, dpi = 300}
-#TODO make publishable
 
 library(pheatmap)
 library(dplyr)
@@ -1298,7 +1261,7 @@ dev.off()
 col_to_keep_HS = c(climvars_HSHB, soilvars_HSHB, phenvars_HS)
 col_to_keep_HB = c(climvars_HSHB, soilvars_HSHB, phenvars_HB)
 
-                                                    # Spontaneum
+# Spontaneum
 cors_rHS <-
   SponPhenGS_R %>% 
     dplyr::select(col_to_keep_HS, -site) %>%
@@ -1311,7 +1274,7 @@ cors_rHS <-
     t %>% 
     as.data.frame %>% 
     dplyr::rename_with(~c('CorHS', 'p-valueHS'))
-                                                    # Bulbosum #
+# Bulbosum
 cors_rHB <-
   BulbPhenGS_R %>% 
     dplyr::select(col_to_keep_HB) %>%
@@ -1710,7 +1673,6 @@ create_envxphen_heatmap(cors_dt_hm, '../results/plots/', "Heatmap_EnvXphen_Corre
 ## Full HM Env x Trait
 
 ```{r fig.width = 8, fig.height = 8}
-#TODO make publishable for supplamentary
 library(corrplot)
 library(psych)
 
@@ -1855,7 +1817,7 @@ remove_multicollinear <- function(data, response, threshold = 5) {
 
 library(magrittr)
 
-                                        # Spontaneum
+# Spontaneum
 predictors_env = setdiff(c(climvars_HSHB, soilvars_HSHB), c('longitude', 'latitude', 'Elevation'))
 targetname = 'GS_Mean_Mbp'
 metavars = c('Elevation', 'site', 'longitude', 'latitude')
@@ -1883,7 +1845,7 @@ SponPhenGS_lm %<>%
     mutate(across(all_of(vars_to_scale), scale))
 SponPhenGS_R_lm %<>%
     mutate(across(all_of(vars_to_scale), scale))
-                                        # Bulbosum
+# Bulbosum
 # Prepare data:
 BulbPhenGS_lm = BulbPhenGS[c(targetname, metavars, predictors_env)]
 # 0. replace na with mean
@@ -2295,7 +2257,6 @@ Orgnc_Mt:F_ -0.255  0.444  0.328 -0.148 -0.367
 https://stackoverflow.com/questions/71369421/which-r-package-can-i-use-to-visualize-mixed-effect-model-coefficient
 
 ```{r dpi = 300}
-#TODO make publishable
 
 # install.packages('sjPlot')
 library(sjPlot)
@@ -2342,8 +2303,8 @@ cowplot::plot_grid(gModelCoef_HS,
 ggsave(filename = '../results/plots/LMER_model_coefPlot.svg',
        device = svglite::svglite,
        width = 8,
-       # height = 8,     # размер
-       # units = "in",              # "in", "cm" или "mm"
-       bg = "transparent"       # прозрачный фон (по желанию))
+       # height = 8,     # size
+       # units = "in",              # "in", "cm", or "mm"
+       bg = "transparent"       # transparent background
 )
 ```
