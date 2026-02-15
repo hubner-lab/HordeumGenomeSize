@@ -9,21 +9,8 @@ The project investigates how genome size relates to climate, geography, populati
 > *Citation will be added upon publication.*
 
 <!-- Replace with full citation, e.g.:
-Potapenko E, Amar T, ... & Hubner S (2026). Title. Molecular Biology and Evolution, XX(XX), XXXX. https://doi.org/XX.XXXX/xxxxx
+Potapenko E, ... & Hubner S (2026). Title. Molecular Biology and Evolution, XX(XX), XXXX. https://doi.org/XX.XXXX/xxxxx
 -->
-
-## Repository Structure
-
-```
-data/
-  input/              # Raw and processed input data (genome size, climate, soil, TE, selection scans)
-
-results/
-  plots/              # Output figures (SVG)
-  tables/             # Output tables (TSV)
-
-scripts/              # R Markdown analysis scripts (see below)
-```
 
 ## Analysis Scripts
 
@@ -42,21 +29,8 @@ Scripts are numbered in approximate workflow order. Each is a self-contained R M
 | `09_RepeatExplorer2.Rmd` | RepeatExplorer2-based LTR retrotransposon estimation with saturation analysis and cross-validation against dnaPipeTE |
 | `10_TE_Divergence.Rmd` | Repeat landscape analysis from RepeatMasker divergence data, comparing LTR and non-LTR element age distributions between species |
 
-## Running the Scripts
-
-Scripts are designed for interactive chunk-by-chunk execution in RStudio. To render a full script:
-
-```r
-setwd("scripts/")
-rmarkdown::render("02_Genome_Size_Analysis.Rmd")
-```
-
-All relative paths are anchored to the `scripts/` directory.
 
 ## Dependencies
 
 R (>=4.1) with the following major packages: `tidyverse`, `data.table`, `lme4`, `lmerTest`, `vegan`, `DHARMa`, `ggplot2`, `ggpubr`, `wesanderson`, `vcfR`, `adegenet`, `poppr`, `clusterProfiler`, `crosshap`, `ggrastr`, and ~30 others. See individual scripts for specific imports.
 
-## License
-
-Please refer to the accompanying publication for data usage terms.
