@@ -1,0 +1,4161 @@
+# ---
+title: "Genome_size_FinalArticalVersion"
+author: "PotapenkoEugene"
+date: "7/9/2022"
+output: html_document
+---
+
+# SETUP
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+
+set.seed(42)
+library(ggrepel)
+library(dplyr)
+library(ggplot2)
+library(corrplot)
+# Look at needed library
+library(readxl) # Reading Excel files
+# library(vcfR)
+# library(adegenet) # EDA of genetic and genomic data
+# library(polyRAD) # assists with genotype calling from GBS or RAD in polyploids/diploids
+library(qqman) # for qq testing of overdispersion and can make qq plot and Manhattan plot for GWAS data
+library(ggpubr) # stat_compare_means
+library(GGally) # ggpairs
+library(plyr) # ddply
+library(reshape2)
+library(gridExtra)  
+library(icesTAF) # mkdri
+library(ggmap)
+library(RColorBrewer) # Color
+library(wesanderson) # color palletes
+library(tidyverse)
+library(psych) # corr.test
+library(insight) # format_p
+library(DHARMa)
+library(car) # vif
+library(GFE) # round_preserve_sum
+library(plotly)
+library(effectsize)
+library(scatterpie)
+library(scales)
+library(data.table)
+library(magrittr)                         
+         # Replace NA with mean #
+na_to_mean <- function(df, columns){ 
+  for(col in columns){
+    vect <- df[[col]]
+    vectNoNA <- ifelse(is.na(vect), mean(vect, na.rm = T), vect )
+    df[col] <- vectNoNA
+  }
+  return(df)
+}
+
+
+                            # Calculate corelation GSmean vs all numeric var #
+                                    
+cor_GSmean_vs_all <- function(df, col_to_delete = NULL){
+  df_num <- select_if(df, is.numeric)
+  df_num_f <- df_num[, !(colnames(df_num) %in% col_to_delete)]
+  df_cor <- cor(df_num_f[-1], df_num_f$GS_Mean)
+  df_cor[order(df_cor),]
+}
+
+                              # Calculate pairwise Pearson corelation for num vars #
+cor_pairwise <- function(df, col_to_delete = NULL){
+  df_num <- select_if(df, is.numeric)
+  df_num_f <- df_num[, !(colnames(df_num) %in% col_to_delete)]
+  df_cor <- cor(df_num_f)
+  return(df_cor)
+}
+
+                              # Calculation of central tendency and dispersion #
+basic_stats <- function(x, rowname = 1, roundnum = 10, y = NULL) {
+  # x - pop distribution, y - species
+ if(is.null(y)){
+   y = x
+ }
+
+ data.frame(
+   N.with.NA.removed = length(x[!is.na(x)]),
+   Count.of.NA = length(x[is.na(x)]),
+   Mean = round(mean(x, na.rm=TRUE), roundnum),
+   Median = round(median(x, na.rm=TRUE), roundnum),
+   Max.Min = paste(round(range(x, na.rm=TRUE), roundnum), collapse = ' - '),
+   Range = round(max(x, na.rm=TRUE) - min(x, na.rm=TRUE), roundnum),
+   Variance = round(var(x, na.rm=TRUE), roundnum),
+   Std.Dev = round(sd(x, na.rm=TRUE), roundnum),
+   Std.Error = round(sd(x, na.rm=TRUE) / sqrt(length(x[!is.na(x)])), roundnum),
+   Coeff.Variation = round(sd(x, na.rm=TRUE) / mean(x, na.rm=TRUE), roundnum),
+   Q0 = round(quantile(x, na.rm=TRUE)[1], roundnum),
+   Q25 = round(quantile(x, na.rm=TRUE)[2], roundnum),
+   Q50 = round(quantile(x, na.rm=TRUE)[3], roundnum),
+   Q75 = round(quantile(x, na.rm=TRUE)[4], roundnum),
+   Q100 = round(quantile(x, na.rm=TRUE)[5], roundnum),
+   # Classic QCD skip it
+   # Quartile.Coef.Disp = round((quantile(x, na.rm=TRUE)[4] - quantile(x, na.rm=TRUE)[2]) / (quantile(x, na.rm=TRUE)[4] + quantile(x, na.rm=TRUE)[2]), roundnum), # (Q3 - Q1) / (Q3 + Q1)
+   
+   # here we need make RANGE - of species not each population (it's IQR / Range or modified QCD)
+   Quartile.Coef.Disp = round((quantile(x, na.rm=TRUE)[4] - quantile(x, na.rm=TRUE)[2]) / (max(y, na.rm=TRUE) - min(y, na.rm=TRUE)) , roundnum),
+   row.names = rowname
+)
+}
+                                              # Normalize total DNA func #
+
+convert_normalize_TotalDNA <- function(TEsize, hapGSbp,readlen=150, sample = 1e6){
+   multiplyF = hapGSbp / (readlen * sample)
+   return(TEsize * multiplyF)
+}
+
+                                        # Build regression line plot for both species #
+regline_plot <- function(GSjoin, feature, Xlab, spec1= "H.bulbosum", spec2 = 'H.spontaneum', na.rm = F){
+  
+  Declmbulb<-lm(GSjoin$GS_Z[GSjoin$Species==spec1]~GSjoin[, colnames(GSjoin) == feature][GSjoin$Species==spec1])
+  Declmspon<-lm(GSjoin$GS_Z[GSjoin$Species==spec2]~GSjoin[, colnames(GSjoin) == feature][GSjoin$Species==spec2])
+  Decgsabline<- data.frame(int=c(Declmbulb$coefficients[1],Declmspon$coefficients[1]), sl=c(slope =Declmbulb$coefficients[2], Declmspon$coefficients[2]), Species=c(spec1,spec2))
+  
+  GSjoin %>%
+    dplyr::select(GS_Z, !!feature, Species) %>%
+    na.omit %>%
+      ggplot(aes_string(x=feature, y="GS_Z", col="Species"))+
+        geom_point()+
+        # Stat
+        stat_cor(label.x=min(GSjoin[[feature]] %>% na.omit),
+                 label.y = c(4.5, 3.7), method = "pearson", na.rm = na.rm) +
+        stat_regline_equation(label.x=min(GSjoin[[feature]] %>% na.omit),
+                              label.y = c(4.15,3.35), na.rm = na.rm) + # For abline equation
+          # axis
+          ylab("Z-transformed Genome Size")+
+          xlab(Xlab)+
+          plot_theme + 
+          # Line
+          geom_abline(data = Decgsabline,aes(slope = sl,intercept = int,colour=Species))+
+          scale_color_manual(values = c(color_bb,color_sp)) +
+          # Legend
+          theme(legend.position="top")
+  
+}
+
+                                                        # Select and Replicate rows # 
+Select_ReplicateRows <- function(df, cols, times){
+  df = df[cols]
+  df = df[rep(1:nrow(df), times),]
+  df[order(as.numeric(row.names(df))),]
+}
+
+                                                        # Get N random colors from pallete
+
+color_random_vec <- function(n){
+  qual_col_pals = brewer.pal.info[brewer.pal.info$category == 'qual',]
+  col_vector = sample(unlist(mapply(brewer.pal, qual_col_pals$maxcolors, rownames(qual_col_pals))),
+                    n)
+}
+
+wes_palette(names(wes_palettes)[8])
+```
+
+
+# HYPERPARAM
+
+```{r}
+# Input
+                                                    # Spontaneum
+path_SponGS = '../data/input/Spontaneum/SponGenomeSize.xlsx'
+# path_SponPhen = '../data/input/Spontaneum/H.spotaneum_phenotypes_season2020.csv'
+path_SponPhen = '../../EnviromentAssociationBarley/data/input/GWAS_all_traits_FiltredOuliers.tsv' # Blup_func_GWAS_myTraits.Rmd
+path_SponLTR = '../data/input/Spontaneum/LTR_sum.tsv'
+path_SponPi = '../data/input/Spontaneum/PiPerBase.tsv'
+path_SponSelect = '../data/input/Spontaneum/Barley_Number_of_locuses_under_selection_RAiSD_quantile99.tsv'
+path_SponTJD = '../data/input/Spontaneum/TajimaD_WholeGenome.tsv'
+# path_SponPCA = '../data/input/Spontaneum/PCA_Spontaneum_beagle_matchGS_MAF05_LD02.txt'
+path_SponPCA = '/data/PopGenPipe/0_HSpontaneum_results/Barley_NewCall_doneFill.noH.GT.MAF0.05.MISS0.1.thin250bp_MAF0.05_MISS0.1.LD0.1.eigenvec'
+path_SponTEdiv ='../data/input/Spontaneum/01_03_landscapes_subclass_table.tsv'
+
+                                                    # Bulbosum
+path_BulbGS = '../data/input/Bulbosum/BulbGenomeSize.xlsx'
+path_BulbPhen = '../data/input/Bulbosum/BulbosumPhenotype.xlsx'
+path_BulbPhenDTF = '../data/input/Bulbosum/BulbosumPhenotypeDaysToFlowerNew.csv'
+path_BulbPCA = '/data/PopGenPipe/0_Bulbosum_results/populations.snps.reH.S.fix.HetReplaced_MAF0.05_MISS0.3.LD0.2.eigenvec'
+
+                                                    # Common
+PATH_ENV = '../data/input/env_soil_new_v4.csv'
+PATH_METAGEN = '../data/input/metadata_rarefied_with_alpha_diversities.dequoted.txt'
+
+# Input from another project
+path_SponSNMFclusters = '/data/PopGenPipe/0_HSpontaneum_results/tables/SNMF_clusters_K3.tsv'
+path_BulbSNMFclusters = '/data/PopGenPipe/0_Bulbosum_results/tables/SNMF_clusters_K3.tsv'
+# Variables
+DolezelFactor<-0.978e9 # Factor to multiply GS in pg to convert to bp (according to Dolezel 2003)
+google_api = 'AIzaSyAfLsQcj__X2jLoZQocjPo6O1OajaZchto'
+color_bb = wes_palettes$Darjeeling2[2]
+color_sp = wes_palettes$Royal1[2]
+
+
+# common_colors = color_random_vec(23)
+# colors_sp = common_colors + 
+# colors_bb = colors[unique(SponPhenGS$site) %in% unique(BulbPhenGS$site)]
+
+
+climvars_HSHB <- c('March', 'Precipitation', 'December', "Elevation",
+  # 'bio_01', 'bio_02', 'bio_03', 'bio_04', 'bio_05', 
+  # 'bio_06', 'bio_07', 'bio_08', 'bio_09', 'bio_10', 
+  # 'bio_11', 'bio_12', 'bio_13', 'bio_15', 'bio_16', 
+  # 'bio_19', 
+  "longitude", 'latitude')
+soilvars_HSHB <- c("PHIHOX_1km", "Field_capacity", "Organic_Material", "Carbon_Total", "PHIKCL_1km", "Organic_by_weight", "Sand", "Carbon_Organic", "CECSOL_1km", "SLTPPT_1km", "Clay", "CLYPPT_1km", "SNDPPT_1km", "pH", 'Silt',  "CRFVOL_1km", "EC", "Inorganic", "Inorganic_Carbon")
+metagenomicvars_HSHB <- c("Simpson", "Shannon", "Fisher", "InvSimpson", "Observed")
+phenvars_HS <- c("Days_to_Flower","Z10_GDD", "Grain_per_spike", "Spike_Length", "Z11_GDD", "harvest_index", "Tiller_Length", "Z5_GDD", "spike_density", "Tiller_Number", "Grain_weight", "growth_rate", "Biomass", "Flag_Leaf_Length", "number_of_grains" )
+phenvars_HB <- c("Biomass", "Flag_Leaf_Height", "Flag_Leaf_Length", "Days_to_Flower", "Spike_Length", "Awn_Length", "Tiller_Number")
+gsizevars = c("GS_Z", "GS_Mean", "GS_Mean_bp", "GS_Mean_Mbp", "LTR_raw", 'LTR_total', 'LTR_total_Mbp', "Coeff.Variation", "Quartile.Coef.Disp")
+
+
+# Output
+path_plots = '../results/plots/' ; mkdir(path_plots)
+path_tables = '../results/tables/' ; mkdir(path_tables)
+
+# Plot's theme
+plot_theme = theme_classic(base_size=12, base_family = 'Helvetica') + 
+             theme(plot.title = element_text(size = 17, face = 'bold'),
+                   axis.text = element_text(face = "bold", size = 12),
+                   axis.title = element_text(face = "bold", size = 12),
+                   legend.text = element_text(size = 12),
+                   legend.title = element_text(face = "bold", size = 12)
+                   )
+```
+
+
+# Load/Preproc
+
+```{r fig.width=30, fig.height=60}
+                                                    # SPONTANEUM #
+SponGS <- 
+  as.data.frame(read_xlsx(path_SponGS)) %>%
+  dplyr::mutate(Genotype = paste0(substr(Genotype,3,4), '_', substr(Genotype, 5,6)))
+SponPhen <- 
+  fread(path_SponPhen) %>%
+    dplyr::mutate(site = Genotype %>% str_extract('(.*)_', group = 1) %>% as.numeric) %>%
+    dplyr::select(Genotype, site, everything()) # New phen file
+# Keep only GS_Mean info
+SponGS <- SponGS[, c('Genotype', 'GS_Mean')]
+# Keep only uniq genotype
+SponGS <- SponGS[!duplicated(SponGS$Genotype), ]
+# We have 4 biological replics of morphological measures
+# Let's get mean of all features
+numeric_cols <- colnames(select_if(SponPhen, is.numeric))
+# Add enviromental info
+Env <- fread(PATH_ENV) %>% dplyr::rename(site = Number)
+SponPhenEnv <- left_join(SponPhen, Env, by='site')
+SponPhenGS <- left_join(SponPhenEnv, SponGS, by='Genotype')
+# Filter out NA in GS_Mean
+#SponPhenGS <- SponPhenGS[!is.na(SponPhenGS$GS_Mean),] # keep as NA 
+# Order by genotype
+SponPhenGS <- SponPhenGS[order(SponPhenGS$Genotype),]
+# Add scale feature for future analysis
+SponPhenGS$GS_Z <- scale(SponPhenGS$GS_Mean)
+# GS mean haploid in bp
+SponPhenGS$GS_Mean_bp = (SponPhenGS$GS_Mean * DolezelFactor) / 2
+SponPhenGS$GS_Mean_Mbp = SponPhenGS$GS_Mean_bp / 1000000
+# Load LTR 
+SponLTR = read.table(path_SponLTR, sep = '\t', header = F)
+colnames(SponLTR) = c('Genotype', 'LTR_raw')
+SponPhenGS = left_join(SponPhenGS, SponLTR, by = 'Genotype')
+SponPhenGS$LTR_total = convert_normalize_TotalDNA(SponPhenGS$LTR_raw, SponPhenGS$GS_Mean_bp)
+SponPhenGS$LTR_total_Mbp = SponPhenGS$LTR_total / 1000000
+# Load pi
+SponPi = read.table(path_SponPi, sep = '\t', header = T)
+SponPi$site = as.numeric(gsub('_[0-9]+', '', SponPi$Pop)); SponPi$Pop = NULL
+SponPhenGS = left_join(SponPhenGS, SponPi, by = 'site')
+# Load Selection
+SponSelect = read.table(path_SponSelect, sep = '\t', header = T)
+SponSelect = dplyr::rename(SponSelect, site = Pop)
+SponPhenGS = left_join(SponPhenGS, SponSelect, by = 'site')
+# Load Tajima's D
+SponTJD = read.table(path_SponTJD, sep = '\t', header = T)
+SponTJD = dplyr::rename(SponTJD, site = Pop)
+SponPhenGS = left_join(SponPhenGS, SponTJD, by = 'site')
+# Specify TJD groups
+
+SponPhenGS$TajimaD_group = ifelse(SponPhenGS$TajimaD > 0, 'Expansion', 'Constraction')
+SponPhenGS[SponPhenGS$TajimaD_group == 'Constraction' & 
+             SponPhenGS$TajimaD > -1 & 
+             !is.na(SponPhenGS$TajimaD),]$TajimaD_group = 'Neutral'
+                                
+# Load PCA info
+SponPCA <-
+  fread(path_SponPCA) %>%
+  dplyr::select(-V1) %>%
+  setNames(c('Genotype', paste0('PC', 1:(ncol(.) - 1) ))) %>%
+  dplyr::mutate(Genotype = Genotype %>% str_extract('0_(.*)', group = 1))
+
+SponPhenGS = left_join(SponPhenGS, SponPCA, by = 'Genotype') # Join with PCs
+# Load SNMF cluster info
+SponSNMF <-
+  fread(path_SponSNMFclusters, colClasses = c(sample = 'character')) %>%
+    dplyr::mutate(Genotype = paste0(substr(sample, 1,2), '_', substr(sample, 4, 5))) %>%
+    dplyr::select(-sample, -site)
+
+SponPhenGS = left_join(SponPhenGS, SponSNMF, by = 'Genotype')
+
+# Rename some features
+SponPhenGS  = dplyr::rename(SponPhenGS, 
+                              Tiller_Length = Tiller.Length,
+                              Tiller_Number = Number.Of.Tillers,
+                              Spike_Length = Spike.Length,
+                              # Spike_Number = number_of_spikes,
+                              Flag_Leaf_Length = Flag.Length,
+                              Biomass = Plant.Biomass,
+                              # Awn_Length = Awn.Length,
+                              Days_to_Flower = flowering_time
+                            )
+
+# Variation CV and QCD
+SponPhenGS %<>%
+  group_by(site) %>%
+  dplyr::summarise(
+    Coeff.Variation = basic_stats(GS_Mean)$Coeff.Variation,
+    Quartile.Coef.Disp = basic_stats(GS_Mean, y = SponPhenGS$GS_Mean)$Quartile.Coef.Disp) %>%
+    left_join(SponPhenGS, by = 'site')
+
+SponPhenGS$Species <- 'H.spontaneum'
+# Load Overall Recombination 
+# SponRR = read.table('../data/LD/OverallRecombRate.tsv', header = T)
+# SponPhenGS = left_join(SponPhenGS, SponRR, by = 'site')
+
+# Load metagenomic data
+MetaSoil = PATH_METAGEN %>% read.table(sep = '\t', header = T)
+
+colnames(MetaSoil) = str_replace_all(
+  str_replace_all(
+    str_replace(unlist(colnames(MetaSoil)), 'ï'    , ''),
+                '\\.{1,9}', '\\.'),
+    '\\.$|^\\.', '')
+
+# Process and filter metagenomic table
+MetaSoil.re <-
+  MetaSoil %>%
+  dplyr::rename(site = SiteNo1, 
+                MetaID = forTecnicalReps,
+                Inorganic = Inorganic.P.mg.kg, # Here I lost P - Phosphorus
+                Organic_Material = organic.material,
+                Inorganic_Carbon = Inorganic.Carbon.mg.Kg,
+                Carbon_Total = Total.Carbon.mg.Kg,
+                Carbon_Organic = Organic.Carbon.mg.Kg,
+                ) %>%
+  dplyr::select(site, 
+                pH,
+                Inorganic, Organic_Material, Sand, Clay, Silt,
+                Inorganic_Carbon, Carbon_Total, Carbon_Organic, 
+                Observed, Shannon, Simpson, InvSimpson, Fisher) %>%
+  arrange(site) %>%
+  dplyr::group_by(site) %>% 
+  summarise_all(median) # Take median from all features
+
+# WHAT is 
+# Observed - this is the number of distinct ASV’s (unique 16S sequence that was found in our samples) in each sample. How many different ASVs are in the sample. The same as richness. 
+
+# In our datased Observed == Chao1 == ACE(but ACE with NAs)
+# so keep the simplest Observed var
+
+# Simpson: the probability of two random ASVs  taken from the sample to be the same. 
+# Simpson =i=1Rpi2, R is richness - the total number of species in the dataset, and p is the relative abundance of species i. The values range between zero, where there is only one species present.
+
+# Inverse simpson: 1/Simpson, It is the effective number of types that is obtained when the weighted arithmetic mean is used to quantify average proportional abundance of types in the dataset of interest.
+
+# Shannon:  Combines the number of species (richness) with their relative abundances (eveness). 
+# The minimum value for shannon is 0, it happens when there is no diversity - only one species. The maximum value depends on the number of individuals -  log(number of species)
+# Shannon is highly dependant on the number of reads.
+
+# Fischer: A measure for the relationship between the number of species and the abundance of each species.
+
+# Join metagen data
+SponPhenGS %<>%
+  dplyr::select(-pH) %>% # delete old pH
+  left_join(MetaSoil.re, by = 'site')
+
+                                          # BULBOSUM #
+                                                        
+BulbGS <- as.data.frame(read_xlsx(path_BulbGS))
+BulbGS <- dplyr::rename(BulbGS, Location = Site_Name)
+# Keep only uniq genotype ??? Why duplicated ???
+BulbGS <- BulbGS[!duplicated(BulbGS$Genotype), ]
+# Keep only GS_Mean info
+BulbGS <- BulbGS[, c('Genotype', 'GS_Mean', 'Location')]
+# Add phen info
+BulbPhen <- as.data.frame(read_xlsx(path_BulbPhen))
+BulbPhenGS <- left_join(BulbGS, BulbPhen, by='Genotype')
+BulbPhenGS <- left_join(BulbPhenGS, Env, by='Location')
+# Correcting Date To Flower of Bulbosum
+dtf = read.csv(path_BulbPhenDTF, sep = '\t')[c('Genotype', 'Days_to_Flower')]
+# Get mean of all replics
+dtf %<>% 
+  dplyr::group_by(Genotype) %>% 
+  dplyr::summarise(Days_to_Flower = mean(Days_to_Flower))
+BulbPhenGS$Days_to_Flower = NULL
+BulbPhenGS = left_join(BulbPhenGS, dtf, by = 'Genotype')
+# Filter out NA in GS_Mean
+# BulbPhenGS <- BulbPhenGS[!is.na(BulbPhenGS$GS_Mean),] # keep it NA
+# Order by genotype
+BulbPhenGS <- BulbPhenGS[order(BulbPhenGS$Genotype),]
+# Add scale feature for future analysis
+BulbPhenGS$GS_Z <- scale(BulbPhenGS$GS_Mean)
+# GS mean haploid in bp
+BulbPhenGS$GS_Mean_bp = (BulbPhenGS$GS_Mean * DolezelFactor) / 4 #TODO is the data 4C initially?!?!?
+BulbPhenGS$GS_Mean_Mbp = BulbPhenGS$GS_Mean_bp / 1000000
+# PCA
+# Remove PC info
+BulbPhenGS <- BulbPhenGS %>% select(-starts_with('PC'))
+BulbPCA <-
+  fread(path_BulbPCA) %>%
+    dplyr::select(-V1) %>%
+    setNames(c('Genotype', paste0('PC', 1:(ncol(.) - 1) ))) %>%
+    dplyr::mutate(Genotype = Genotype %>% str_extract('0_(.*)', group = 1))
+
+BulbPhenGS <- left_join(BulbPhenGS, BulbPCA, by='Genotype') # Join with PCs
+
+# Load SNMF clusters
+BulbSNMF <-
+  fread(path_BulbSNMFclusters, colClasses = c(sample = 'character')) %>%
+    dplyr::rename(Genotype = sample) %>%
+    dplyr::select(-site)
+BulbPhenGS = left_join(BulbPhenGS, BulbSNMF, by = 'Genotype')
+
+# Variation CV and QCD
+BulbPhenGS %<>%
+  group_by(site) %>%
+  dplyr::summarise(
+    Coeff.Variation = basic_stats(GS_Mean)$Coeff.Variation,
+    Quartile.Coef.Disp = basic_stats(GS_Mean, y = BulbPhenGS$GS_Mean)$Quartile.Coef.Disp) %>%
+    left_join(BulbPhenGS, by = 'site')
+
+BulbPhenGS$Species <- 'H.bulbosum'
+
+# Metasoil
+BulbPhenGS %<>%
+  dplyr::select(-pH) %>% # delete old pH
+  left_join(MetaSoil.re, by = 'site')
+```
+
+
+# Save
+
+## Raw final table for analysis
+
+```{r}
+write.table(SponPhenGS, paste0(path_tables, 'SponPhenGS.tsv'), sep = '\t', quote = F)
+write.table(BulbPhenGS, paste0(path_tables, 'BulbPhenGS.tsv'), sep = '\t', quote = F)
+```
+
+# Handle NAs
+
+## Replace with NA all 04 site from Spontaneum phenotypic traits + GStraits
+Site 04
+04 -> Coast (wrong sample sites linked with soil)
+
+??? 06 -> North (we have no explanation why) ???
+
+```{r}
+# SponPhenGS <- SponPhenGS[SponPhenGS$site != 4,]
+# BulbPhenGS <- BulbPhenGS[BulbPhenGS$site != 4,]
+for(n in c(phenvars_HS, gsizevars) ){
+  SponPhenGS[[n]] = ifelse(SponPhenGS$site == 4, NA, SponPhenGS[[n]])  
+}
+
+
+SponPhenGS[SponPhenGS$site == 4,]
+# SponPhenGS$site == 4
+# Env <- Env[Env$Number != 4,]
+length(table(SponPhenGS$site))
+length(table(BulbPhenGS$site))
+```
+
+# Impute outliers
+
+## Spontaneum
+
+```{r}
+# Phen
+lapply(phenvars_HS, function(trait) SponPhenGS[[trait]] %>% hist(main = trait))
+
+# Find
+SponPhenGS[SponPhenGS$spike_density > 1000 & !is.na(SponPhenGS$spike_density),]
+SponPhenGS[SponPhenGS$Genotype == "12_12",]$spike_density = NA
+
+# Clim
+lapply(climvars_HSHB, function(trait) SponPhenGS[[trait]] %>% hist(main = trait))
+# relatively even
+
+# Soil
+lapply(soilvars_HSHB, function(trait) SponPhenGS[[trait]] %>% hist(main = trait))
+```
+HS => spike density outlier = 12_12 > 1000 density
+
+## Bulbosum
+
+```{r}
+lapply(phenvars_HB, function(trait) BulbPhenGS[[trait]] %>% hist(main = trait))
+lapply(climvars_HSHB, function(trait) BulbPhenGS[[trait]] %>% hist(main = trait))
+lapply(soilvars_HSHB, function(trait) BulbPhenGS[[trait]] %>% hist(main = trait))
+```
+
+# NA impute
+
+## Change NA with mean of numeric feature
+
+!!! SKIP IT FOR NOW !!! (not really needed if we not play with linear models)
+```{r echo=FALSE}
+# In other records change NA with mean of column
+# get vect of columns with NA
+
+# Spontaneum
+mask = sapply(SponPhenGS, function(x) is.numeric(x) && any(is.na(x)))
+SponNAcol <- colnames(SponPhenGS)[mask]
+SponNAcol # no such columns
+SponPhenGS_imputed <- na_to_mean(SponPhenGS, SponNAcol)
+
+# Bulbosum
+mask = sapply(BulbPhenGS, function(x) is.numeric(x) && any(is.na(x)))
+BulbNAcol <- colnames(BulbPhenGS)[mask]
+BulbNAcol # 7 such columns
+# The easiest way is to exchange NA with mean of certain feature.
+BulbPhenGS_imputed <- na_to_mean(BulbPhenGS, BulbNAcol)
+# Check for NA in character features:
+any(sapply(SponPhenGS_imputed, function(x) is.character(x) && any(is.na(x))) )
+any(sapply(BulbPhenGS_imputed, function(x) is.character(x) && any(is.na(x))) )
+```
+
+
+
+# Save
+
+## GS as trait for GWAS
+
+```{r}
+
+SponPhenGS_imputed %>% 
+  dplyr::select(site, Genotype, latitude, longitude, Quartile.Coef.Disp, LTR_total, GS_Mean_Mbp, !!soilvars_HSHB, !!phenvars_HS) %>%
+    dplyr::mutate(Genotype = paste0('HS',  gsub('_', '', Genotype) ) ) %>%
+    dplyr::rename(sample = Genotype) %>%
+    setNames(colnames(.) %>% gsub('\\.', '_', .))  %>% # replace all dots in the names
+    fwrite('../results/tables/SponPhenGS_imputedMean_GWAS.tsv', sep = '\t')
+
+BulbPhenGS_imputed %>% 
+  dplyr::select(site, Genotype, latitude, longitude, Quartile.Coef.Disp, GS_Mean_Mbp, !!soilvars_HSHB, !!phenvars_HB) %>%
+    dplyr::rename(sample = Genotype) %>%
+    setNames(colnames(.) %>% gsub('\\.', '_', .)) %>%
+    fwrite('../results/tables/BulbPhenGS_imputedMean_GWAS.tsv', sep = '\t')
+```
+
+## Reduce number of samples for Spontaneum + reduced Bulb
+
+take only site where we have Bulbosum samples (except 04)
+
+```{r}
+BulbPhenGS_R <-
+  BulbPhenGS %>%
+    dplyr::filter(site != 4) %>%
+    dplyr::mutate(Species = 'H.bulbosum_R')
+
+# Reduced Spontaneum samples
+SponPhenGS_R <- SponPhenGS[SponPhenGS$site %in% BulbPhenGS_R$site, ]
+SponPhenGS_R$Species <- paste0(SponPhenGS_R$Species, '_R')
+```
+
+## Save Reduced Imputed
+
+```{r}
+SponPhenGS_imputed %>% 
+  dplyr::filter(site %in% unique(SponPhenGS_R$site) ) %>%
+  dplyr::select(site, Genotype, latitude, longitude, Quartile.Coef.Disp, LTR_total, GS_Mean_Mbp, !!soilvars_HSHB, !!phenvars_HS) %>%
+    dplyr::mutate(Genotype = paste0('HS',  gsub('_', '', Genotype) ) ) %>%
+    dplyr::rename(sample = Genotype) %>%
+    setNames(colnames(.) %>% gsub('\\.', '_', .))  %>% # replace all dots in the names
+    fwrite('../results/tables/SponPhenGS_imputedMean_GWAS_commonSamples.tsv', sep = '\t')
+
+BulbPhenGS_imputed %>% 
+  dplyr::filter(site %in% unique(SponPhenGS_R$site) ) %>%
+  dplyr::select(site, Genotype, latitude, longitude, Quartile.Coef.Disp, GS_Mean_Mbp, !!soilvars_HSHB, !!phenvars_HB) %>%
+    dplyr::rename(sample = Genotype) %>%
+    setNames(colnames(.) %>% gsub('\\.', '_', .)) %>%
+    fwrite('../results/tables/BulbPhenGS_imputedMean_GWAS_commonSamples.tsv', sep = '\t')
+```
+
+# Analyses
+
+## Central tendency and Variation of GS
+
+```{r, echo=FALSE}
+SponStat = basic_stats(SponPhenGS$GS_Mean, 'Spontaneum', 3)
+SponStat_R = basic_stats(SponPhenGS_R$GS_Mean, 'Spontaneum_R', 3)
+BulbStat = basic_stats(BulbPhenGS$GS_Mean, 'Bulbosum', 3)
+BulbStat_R = basic_stats(BulbPhenGS_R$GS_Mean, 'Bulbosum_R', 3)
+BasicStat <- as.data.frame(t(as.matrix(rbind(
+  SponStat,
+  SponStat_R, 
+  BulbStat,
+  BulbStat_R
+  ))))
+
+BasicStat %>%
+  ggpubr::ggtexttable()
+```
+
+## Trait ranges
+
+```{r}
+lapply(climvars_HSHB, function(trait){
+  return(c(trait, SponPhenGS_R[[trait]] %>% min, SponPhenGS_R[[trait]] %>% max) )
+}) %>% do.call(rbind, .) %>%
+  as.data.table %>%
+  setNames(c('EnvFactor', 'min', 'max'))
+```
+
+## GS ranges and changes
+
+```{r}
+# Function to calculate coefficient of variation for genome size data
+calculate_genome_variation <- function(vec, na.rm = T) {
+  
+  min_size = vec %>% min(na.rm = na.rm)
+  max_size = vec %>% max(na.rm = na.rm)
+  # Calculate basic statistics
+  range_val <- max_size - min_size
+  mean_val <- (min_size + max_size) / 2
+  
+  # Calculate coefficient of variation (CV)
+  cv_percent <- (range_val / mean_val) * 100
+  
+  # Calculate relative range (range as % of minimum)
+  relative_range_percent <- (range_val / min_size) * 100
+ 
+  return(paste0(relative_range_percent %>% round(2), '%') )
+}
+
+print('Spontaneum')
+( SponPhenGS$GS_Mean / 2 )%>% range(na.rm = T)
+SponPhenGS$GS_Mean_Mbp %>% range(na.rm = T)
+calculate_genome_variation(SponPhenGS$GS_Mean)
+
+
+print('Bulbosum')
+( BulbPhenGS$GS_Mean / 4 ) %>% range(na.rm = T)
+BulbPhenGS$GS_Mean_Mbp  %>% range(na.rm = T)
+calculate_genome_variation(BulbPhenGS$GS_Mean)
+```
+
+# TEMP
+
+```{r}
+# # Pi diversity
+# pi_spon = fread('/data/PopGenPipe/0_GS_Spontaneum_results/tables/Pi_diversity.tsv')
+# pi_bulb = fread('/data/PopGenPipe/0_GS_Bulbosum_results/tables/Pi_diversity_TotalByPop.tsv')
+# 
+# pi_spon$PI %>% var
+# pi_bulb$PI %>% var
+# 
+# # AMOVA
+# library(qs)
+# amova_bulb = qread('/data/PopGenPipe/0_GS_Bulbosum_results/intermediate/AMOVA_result.qs')
+# amova_spon = qread('/data/PopGenPipe/0_GS_Spontaneum_results/intermediate/AMOVA_result.qs')
+# 
+# 
+# amova_bulb$AMOVA$results$Df[1]
+# amova_spon$AMOVArandtest
+# data.table('Between_populations_var_percent' = amova_bulb$AMOVA$componentsofcovariance$`%`[1],
+#            'Withint_populations_var_percent' = amova_bulb$AMOVA$componentsofcovariance$`%`[2],
+#            'Phi-samples-total' = amova_bulb$AMOVA$statphi$Phi,
+#            'p-value' = amova_bulb$AMOVArandtest$pvalue,
+#            'Nperm' = amova_bulb$AMOVArandtest$rep,
+#            'df_between' = amova_bulb$AMOVA$results$Df[1],
+#            'df_within' = amova_bulb$AMOVA$results$Df[2],
+#            'df_total' = amova_bulb$AMOVA$results$Df[3])
+# 
+# data.table(
+#   Parameter = c('Between_populations_var_percent',
+#                 'Within_populations_var_percent', 
+#                 'Phi-samples-total',
+#                 'p-value',
+#                 'Nperm',
+#                 'df_between',
+#                 'df_within',
+#                 'df_total'),
+#   Value = c(amova_bulb$AMOVA$componentsofcovariance$`%`[1],
+#             amova_bulb$AMOVA$componentsofcovariance$`%`[2],
+#             amova_bulb$AMOVA$statphi$Phi,
+#             amova_bulb$AMOVArandtest$pvalue,
+#             amova_bulb$AMOVArandtest$rep %>% as.numeric,
+#             amova_bulb$AMOVA$results$Df[1],
+#             amova_bulb$AMOVA$results$Df[2],
+#             amova_bulb$AMOVA$results$Df[3])
+# ) %>%
+#   fwrite('../intermediate/test.tsv', sep = '\t')
+# 
+# (116213950 - 110311085) / 1e6
+```
+
+## Analyse of intra-specific variation
+
+### CV, QCD and IQRi/Range for each site
+
+```{r echo=F}
+# Join
+JoinVar <- unique(rbind(SponPhenGS[c('Species', 'Coeff.Variation', 'Quartile.Coef.Disp')],
+                        BulbPhenGS[c('Species', 'Coeff.Variation', 'Quartile.Coef.Disp')]))
+
+# Add pairwose comparison for wc test
+my_comparisons <- list( c('H.bulbosum', "H.spontaneum") )
+
+
+(gCV <- ggplot(JoinVar, aes(x=Species, y=Coeff.Variation, fill=Species)) + 
+  geom_boxplot() + 
+  geom_point() +
+  stat_compare_means(comparisons = my_comparisons, method = "t.test") +
+  ylab('Coefficient of Variation') +
+  scale_fill_manual(values = c(color_bb,color_sp))+
+  plot_theme +
+  theme(legend.position = 'none',
+        axis.text = element_text(size = 12),
+        axis.title = element_text(size = 16)) +
+  labs(x = '')
+)
+
+
+(gQCD <- ggplot(JoinVar, aes(x=Species, y=Quartile.Coef.Disp, fill=Species)) + 
+  geom_boxplot() + 
+  geom_point() +
+  stat_compare_means(comparisons = my_comparisons, method = 't.test') +
+  ylab('Quartile Coefficient of Dispersion') +
+  scale_fill_manual(values = c(color_bb,color_sp)) +
+  plot_theme +
+  theme(legend.position = "none",
+        axis.text = element_text(size = 12),
+        axis.title = element_text(size = 16)) +
+  labs(x = '')
+)
+
+ggarrange(gCV, gQCD, nrow=1, ncol=2)
+# T.test
+t.test(JoinVar[JoinVar$Species == 'H.spontaneum',]$Quartile.Coef.Disp, 
+       JoinVar[JoinVar$Species == 'H.bulbosum',]$Quartile.Coef.Disp)
+```
+
+We use **IQRi / Range** to assess how much of the total range is explained by differences within sites (without outliers).  
+
+### CV, QCD and IQRi/Range for each site for Spontaneum_R
+
+
+```{r echo=F, width = 3}
+library(svglite)
+# Join
+JoinVar <- unique(rbind(SponPhenGS_R[c('Species', 'Coeff.Variation', 'Quartile.Coef.Disp')],
+                        BulbPhenGS_R[c('Species', 'Coeff.Variation', 'Quartile.Coef.Disp')]))
+
+# Add pairwose comparison for wc test
+my_comparisons <- list( c('H.bulbosum_R', "H.spontaneum_R") )
+
+#TODO make publishable
+(gCV <- ggplot(JoinVar, aes(x=Species, y=Coeff.Variation, fill=Species)) + 
+  geom_boxplot() + 
+  geom_point() +
+  stat_compare_means(comparisons = my_comparisons, method = "t.test") +
+  ylab('Coefficient of Variation') +
+  scale_fill_manual(values = c(color_bb,color_sp))+
+  plot_theme +
+  theme(legend.position = "none",
+        axis.text = element_text(size = 12),
+        axis.title = element_text(size = 16)) +
+  labs(x = '')
+)
+
+
+(gQCD <- ggplot(JoinVar, aes(x=Species, y=Quartile.Coef.Disp, fill=Species)) + 
+  geom_boxplot() + 
+  geom_point() +
+  stat_compare_means(comparisons = my_comparisons, method = 't.test') +
+  ylab('Quartile Coefficient of Dispersion') +
+  scale_fill_manual(values = c(color_bb,color_sp)) +
+  plot_theme +
+  theme(legend.position = "none",
+        axis.text = element_text(size = 12),
+        axis.title = element_text(size = 16)) +
+  labs(x = '')
+)
+
+ggarrange(gCV, gQCD, nrow=2, ncol=1)
+ggsave(filename = '../results/plots/CV_QCD.svg',
+       device = svglite::svglite,
+       width = 4, 
+       height = 10,     # размер
+       units = "in",              # "in", "cm" или "mm"
+       bg = "transparent"       # прозрачный фон (по желанию))
+)
+
+
+# T.test
+t.test(JoinVar[JoinVar$Species == 'H.spontaneum_R',]$Quartile.Coef.Disp, 
+       JoinVar[JoinVar$Species == 'H.bulbosum_R',]$Quartile.Coef.Disp)
+```
+
+
+Reduced sample size of HS gives slightly more significant results
+
+### Distribution of GS by sites  
+
+```{r, fig.width=16, fig.height=10, echo=FALSE, message = F, warning = F}
+                                                    # Spontaneum #
+gSponGS <-
+   SponPhenGS %>% 
+    mutate(site_factor = fct_reorder(as.factor(site), GS_Mean_Mbp, na.rm = T)) %>%
+    dplyr::filter(!site == 4) %>%
+      ggplot( aes(x=reorder(site_factor, GS_Mean_Mbp, na.rm = T), 
+                  y=GS_Mean_Mbp,
+                  ))+
+        geom_boxplot(fill=color_sp, outlier.color = 'black', width=0.5) +
+        stat_compare_means(method = "anova",size=10, label.x = 3,  vjust = 1) +
+        # Appearance 
+        xlab("Sampling site")+
+        ylab("Haploid genome size (Mbp)")+
+        # plot_theme +
+        theme_bw() +
+        # scale_fill_manual(values=colors_sp)+
+        theme(legend.position = 'none',
+              # axis.text.x = element_blank(),
+              axis.text = element_text(size = '22'),
+              axis.title = element_text(size = '24'),
+              # axis.text.x = element_text(angle = 75,colour = "black",vjust = 0.5,face = "plain")
+              )
+
+#Save
+ggsave(paste0(path_plots, 
+              'GS_Among_Populations_Spontaneum.png'))
+
+                                                    # Bulbosum #
+gBulbGS <-
+  BulbPhenGS %>%
+      mutate(site_factor = fct_reorder(as.factor(site), GS_Mean_Mbp, na.rm = T)) %>%
+        ggplot(aes(x=reorder(site_factor, GS_Mean_Mbp, na.rm = T), 
+                   y=GS_Mean_Mbp,
+                   ))+
+          geom_boxplot(fill = color_bb, outlier.color = 'black', width=0.5) +
+          stat_compare_means(method = "anova", size=10, label.x = 2.6, vjust = 1) +
+          # Appearance
+          xlab("Populations")+
+          ylab("Haploid genome size (Mbp)")+
+          theme_bw() +
+          # scale_fill_manual(values=colors_bb)+
+          theme(legend.position = 'none',
+                # axis.text.x = element_blank(),
+                axis.text = element_text(size = '22'),
+                axis.title = element_text(size = '24'),
+                # axis.text.x = element_text(angle = 75,colour = "black",vjust = 0.5,face = "plain")
+                )
+#Save
+ggsave(paste0(path_plots, 
+              'GS_Among_Populations_Bulbosum.png'))
+
+# Join
+ggarrange(gSponGS, gBulbGS, nrow = 2)
+#Save
+ggsave(paste0(path_plots, 
+              'GS_Among_Populations_HSHB.png'))
+
+
+```
+
+Complex way to color box plots:
+https://stackoverflow.com/questions/38746315/r-colouring-boxplots-within-the-box-due-to-variables-stacked-boxplot
+
+### Distribution of GS by sites - Spontaneum_R
+
+```{r, dpi = 300, fig.width=16, fig.height=10, echo=FALSE, message = F, warning = F}
+#TODO make publishable
+                                                    # Spontaneum #
+gSponGS <-
+   SponPhenGS_R %>% 
+    mutate(site_factor = fct_reorder(as.factor(site), GS_Mean_Mbp, na.rm = T)) %>%
+      ggplot( aes(x=reorder(site_factor, GS_Mean_Mbp, na.rm = T), 
+                  y=GS_Mean_Mbp,
+                  ))+
+        geom_boxplot(fill=color_sp, outlier.color = 'black', width=0.5) +
+        stat_compare_means(method = "anova",size=10, label.x = 3,  vjust = 1) +
+        # Appearance 
+        xlab("Sampling site")+
+        ylab("Haploid genome size (Mbp)")+
+        # plot_theme +
+        theme_bw() +
+        # scale_fill_manual(values=colors_sp)+
+        theme(legend.position = 'none',
+              # axis.text.x = element_blank(),
+              axis.text = element_text(size = '22'),
+              axis.title = element_text(size = '24'),
+              # axis.text.x = element_text(angle = 75,colour = "black",vjust = 0.5,face = "plain")
+              )
+
+                                                    # Bulbosum #
+gBulbGS <-
+  BulbPhenGS_R %>%
+      mutate(site_factor = fct_reorder(as.factor(site), GS_Mean_Mbp, na.rm = T)) %>%
+        ggplot(aes(x=reorder(site_factor, GS_Mean_Mbp, na.rm = T), 
+                   y=GS_Mean_Mbp,
+                   ))+
+          geom_boxplot(fill = color_bb, outlier.color = 'black', width=0.5) +
+          stat_compare_means(method = "anova", size=10, label.x = 3, vjust = 1) +
+          # Appearance
+          xlab("Sampling site")+
+          ylab("Haploid genome size (Mbp)")+
+          theme_bw() +
+          # scale_fill_manual(values=colors_bb)+
+          theme(legend.position = 'none',
+                # axis.text.x = element_blank(),
+                axis.text = element_text(size = '22'),
+                axis.title = element_text(size = '24'),
+                # axis.text.x = element_text(angle = 75,colour = "black",vjust = 0.5,face = "plain")
+                )
+
+ggarrange(gSponGS, gBulbGS, nrow = 2)
+#Save
+ggsave(filename = paste0(path_plots, 
+              'GS_Among_Populations_HSrHB.svg'),
+       device = svglite::svglite,
+       width = 16, 
+       height = 10,     # размер
+       units = "in",              # "in", "cm" или "mm"
+       bg = "transparent"       # прозрачный фон (по желанию))
+)
+```
+
+
+
+
+# LTR x GS correlation
+
+```{r message=F}
+#TODO make publishable
+(gSponLTR <- ggplot(SponPhenGS, aes(x = LTR_total / 1000000, y = GS_Mean_Mbp)) + 
+   geom_point(size = 3, color = wes_palettes$Rushmore1[5]) + 
+   geom_smooth(method='lm', colour = wes_palettes$Rushmore1[4]) +
+   stat_cor(method = 'pearson', size = 5) +
+
+  ylab('Genome size (Mbp)') +
+  xlab('Total amount of LTR (Mbp)') +
+  
+  plot_theme +
+   # theme_bw() +
+   theme(legend.position = 'none',
+        # axis.text = element_text(size = '22'),
+        # axis.title = element_text(size = '24'),
+        # axis.text.x = element_text(angle = 75,colour = "black",vjust = 0.5,face = "plain")
+        )
+) 
+
+ggsave(filename = paste0(path_plots, 
+              'LTR_cor_GS_Spontaneum.svg'),
+       device = svglite::svglite,
+       width = 5, 
+       height = 5,     # размер
+       units = "in",              # "in", "cm" или "mm"
+       bg = "transparent"       # прозрачный фон (по желанию))
+)
+```
+
+Arrange samples by LTR content
+for RepeatExplorer2 validation
+
+```{r}
+SponPhenGS %>%
+  dplyr::select(Genotype, LTR_total_Mbp) %>%
+  dplyr::arrange(LTR_total_Mbp) %>%
+  .$Genotype %>%
+  .[seq(1, length(.), by = 10)] %>%
+  cat
+
+
+```
+
+02_15
+05_09
+06_16
+30_15
+09_16
+10_15
+10_19
+08_16
+24_10
+05_06
+16_10
+29_10
+11_12
+14_12
+07_15
+11_11
+09_01
+10_04
+10_12
+25_04
+02_02
+20_15
+28_19
+29_16
+21_01
+10_05
+21_20
+18_01
+13_01
+04_06
+
+# GS compare between SNP split 
+
+## load
+
+```{r}
+# gs_gwas = fread('/data/PopGenPipe/0_GS_Spontaneum_results/tables/EMMAX/ANALYSIS/GS_pvalues_full.tsv')
+# gs_gwas_region <-
+#   gs_gwas %>%
+#     dplyr::filter(chr == 'chr3H' & pos > 110311085 & pos < 116513950) %>%
+#     dplyr::arrange(GS_Mean_Mbp) %>%
+#     head(100)
+# 
+# topsnps = gs_gwas_region$SNPID 
+# topsnps %>% 
+#   as.data.frame %>%
+#   fwrite('/data/PopGenPipe/0_GS_Spontaneum_results/100SNPs_region.list',
+#          col.names = F)
+```
+
+
+
+## HS
+
+```{r fig.width = 4, fig.height=5, warning = F, dpi = 300}
+samples_dt <- 
+  fread('/data/PopGenPipe/0_GS_Spontaneum_results/samples_for_tajima_and_pi.tsv') %>%
+  dplyr::mutate(gt = site %>% na_if('./.'),
+                gt = ifelse(gt == 'gt1', 'Major', 'Minor') %>% factor(levels = c('Major', 'Minor'))) %>%
+  dplyr::rename(Genotype = sample)
+
+SponPhenGS %>%
+  left_join(samples_dt, by = 'Genotype') %>%
+  ggplot(aes(x = gt, y = GS_Mean_Mbp, fill = gt)) +
+    geom_boxplot() +
+    geom_jitter(size = 1) +
+    stat_compare_means() +
+      scale_fill_manual(values = c('Major' = '#413496',
+                                   'Minor' = '#495226')) +
+      theme_bw() +
+      theme(legend.position = 'none') +
+      labs(x = 'Shared allele', y = 'Genome size (Mbp)')
+
+ggsave(filename = paste0(path_plots, 
+              'Shared_Alleles_HS.svg'),
+       device = svglite::svglite,
+       width = 3,
+       height = 4,     # размер
+       units = "in",              # "in", "cm" или "mm"
+       bg = "transparent",      # прозрачный фон (по желанию))
+       fix_text_size = F
+)
+```
+
+
+
+## HB
+
+```{r fig.width = 4, fig.height=5, warning = F, dpi = 300}
+#TODO publish supplementary
+
+samples_dt <-
+  fread('/data/PopGenPipe/0_GS_Bulbosum_results/samples_for_GS.tsv', header = F) %>%
+    setNames(c("Genotype", 'gt')) %>%
+    dplyr::mutate(gt = gt %>% na_if('./.'),
+                  gt = ifelse(gt == '0/0', 'REF', 'ALT') %>% factor(levels = c('REF', 'ALT')))
+
+BulbPhenGS %>%
+  left_join(samples_dt, by = 'Genotype') %>% 
+  dplyr::select(Genotype, GS_Mean_Mbp, gt) %>%
+  na.omit() %>%
+    ggplot(aes(x = gt, y = GS_Mean_Mbp, fill = gt)) +
+      geom_boxplot() +
+      # geom_text(aes(label  = Genotype)) +
+      geom_jitter(size = 1) +
+      stat_compare_means() +
+        scale_fill_manual(values = c('REF' = wes_palettes$Rushmore1[3],
+                                     'ALT' = wes_palettes$Rushmore1[5])) +
+        theme_bw() +
+        theme(legend.position = 'none') +
+        labs(x = 'Shared allele', y = 'Genome size (Mbp)')
+
+ggsave(filename = paste0(path_plots, 
+              'Shared_Alleles_HB.svg'),
+       device = svglite::svglite,
+       width = 4, 
+       height = 5,     # размер
+       units = "in",              # "in", "cm" или "mm"
+       bg = "transparent"       # прозрачный фон (по желанию))
+)
+```
+
+# Env x GS correlation
+
+## Split vars
+
+```{r}
+
+# Soilvars absent in HB - add from SponPhen
+soilvars_absent = soilvars_HSHB[!soilvars_HSHB %in% (BulbPhenGS %>% colnames)]
+BulbPhenGS <-
+  SponPhenGS %>% 
+    dplyr::select(site, !!soilvars_absent) %>%
+    unique %>%
+    left_join(BulbPhenGS, ., by = 'site')
+
+BulbPhenGS_R <-
+  SponPhenGS_R %>% 
+    dplyr::select(site, !!soilvars_absent) %>%
+    unique %>%
+    left_join(BulbPhenGS_R, ., by = 'site')
+```
+
+## Cor
+
+```{r fig.height=10.5}
+col_to_keep_HS = c(climvars_HSHB, soilvars_HSHB, phenvars_HS)
+col_to_keep_HB = c(climvars_HSHB, soilvars_HSHB, phenvars_HB)
+
+                                                    # Spontaneum
+cors_HS <-
+  SponPhenGS %>% 
+    dplyr::select(col_to_keep_HS, -site) %>%
+    apply(2 , function(x) {
+        cortest = corr.test(SponPhenGS$GS_Mean_Mbp, x)
+        corval = round(cortest$r, 2)
+        corPval = cortest$p %>% round(5)
+        corPval_f = format_p(cortest$p, stars = T, name = NULL)
+        c(corval, corPval, corPval_f)
+    }) %>% 
+    t %>% 
+    as.data.frame %>% 
+    dplyr::rename_with(~c('CorHS', 'p-valueHS', 'p-valueHS_f'))
+        # Bulbosum #
+
+cors_HB <-
+  BulbPhenGS %>%  
+    dplyr::select(col_to_keep_HB) %>%
+    apply(2 , function(x) {
+        cortest = corr.test(BulbPhenGS$GS_Mean_Mbp, x)
+        corval = round(cortest$r, 2)
+        corPval = cortest$p %>% round(5)
+        corPval_f = format_p(cortest$p, stars = T, name = NULL)
+        c(corval, corPval, corPval_f)
+    }) %>% 
+    t() %>% 
+    as.data.frame() %>% 
+    dplyr::rename_with(~c('CorHB', 'p-valueHB', 'p-valueHB_f'))
+
+# Merge and save for table
+cors_HSHB <-
+  merge(cors_HS, cors_HB, by = 0, all = T) %>%
+    dplyr::rename(Trait = 'Row.names') %>%
+    dplyr::mutate(Trait = Trait %>% as.character,
+                  CorHS = CorHS %>% as.numeric,
+                  `p-valueHS` = `p-valueHS` %>% as.numeric,
+                  CorHB = CorHB %>% as.numeric,
+                  `p-valueHB` = `p-valueHB` %>% as.numeric) %>%
+  dplyr::mutate(starsHS = `p-valueHS_f` %>% str_extract('\\*') %>% nchar %>% replace_na(0),
+                starsHB = `p-valueHB_f` %>% str_extract('\\*') %>% nchar %>% replace_na(0),
+                stars = starsHS + starsHB ) %>%
+  dplyr::filter(stars != 0) %>%
+  dplyr::arrange(desc(stars), desc(starsHS), desc(starsHB))
+
+
+cors_HSHB %>%
+  dplyr::select(-starsHS, -starsHB, -stars) %>%
+  ggpubr::ggtexttable()
+
+
+# Save
+cors_HSHB %>%
+  fwrite('../results/CorEnvPhen.tsv', sep = '\t')
+# cors_HSHB %>%
+  # fwrite('../results/CorEnvPhen_R.tsv', sep = '\t')
+```
+
+### Plot bar
+
+```{r}
+
+cors_HB_format <-
+  cors_HB %>% 
+    rownames_to_column(('Trait')) %>%
+    dplyr::rename(cor = CorHB,
+                  pval = `p-valueHB`) %>%
+    dplyr::select(Trait, cor, pval) %>%
+    dplyr::mutate(species = 'HB')
+
+cors_HS_format <-
+  cors_HS %>%
+    rownames_to_column('Trait') %>%
+    dplyr::rename(cor = CorHS,
+                  pval = `p-valueHS`) %>%
+    dplyr::select(Trait, cor, pval) %>%
+    dplyr::mutate(species = 'HS')
+
+cors_HSHB_format <-
+  rbind(cors_HS_format, cors_HB_format)
+
+exclude_traits = c('pH', 'Z5_GDD', 'spike_density', 'Z11_GDD', 'Z10_GDD')
+cors_HSHB_format %<>%
+  dplyr::filter(!Trait %in% !!exclude_traits) %>%
+  dplyr::mutate(type = ifelse(Trait %in% c(climvars_HSHB, soilvars_HSHB), 'Environment', 'Phenotype' ),
+                pval = as.numeric(pval))
+
+```
+
+### HM
+
+
+```{r fig.height=5.5, dpi = 300}
+#TODO make publishable
+
+library(pheatmap)
+library(dplyr)
+library(tidyr)
+library(RColorBrewer)
+
+# Function to convert p-values to asterisks
+pval_to_asterisk <- function(pval) {
+  case_when(
+    is.na(pval) ~ "",
+    pval < 0.001 ~ "***",
+    pval < 0.01 ~ "**",
+    pval < 0.05 ~ "*",
+    TRUE ~ ""
+  )
+}
+
+# Prepare data
+cors_HSHB_format <- cors_HSHB_format %>%
+  mutate(
+    cor = as.numeric(cor),
+    # cor = ifelse(is.na(cor), 0, cor),
+    pval_asterisk = pval_to_asterisk(pval),
+    is_significant = pval < 0.05 & !is.na(pval)
+  )
+
+# Get species names
+species_names <- unique(cors_HSHB_format$species)
+species1 <- species_names[1]
+species2 <- species_names[2]
+
+# Create matrices for correlation values and significance
+cor_matrix <- cors_HSHB_format %>%
+  select(Trait, species, cor) %>%
+  pivot_wider(names_from = species, values_from = cor, values_fill = NA) %>%
+  column_to_rownames("Trait") %>%
+  as.matrix()
+
+sig_matrix <- cors_HSHB_format %>%
+  select(Trait, species, is_significant) %>%
+  pivot_wider(names_from = species, values_from = is_significant, values_fill = FALSE) %>%
+  column_to_rownames("Trait") %>%
+  as.matrix()
+
+pval_matrix <- cors_HSHB_format %>%
+  select(Trait, species, pval_asterisk) %>%
+  pivot_wider(names_from = species, values_from = pval_asterisk, values_fill = "") %>%
+  column_to_rownames("Trait") %>%
+  as.matrix()
+
+# Get trait types
+trait_types <- cors_HSHB_format %>%
+  select(Trait, type) %>%
+  distinct()
+
+# Smart ordering: Environment first, then Phenotype, each with 3 significance batches
+trait_categories <- data.frame(
+  trait = rownames(cor_matrix),
+  sig_species1 = sig_matrix[, species1],
+  sig_species2 = sig_matrix[, species2],
+  sum_cor = cbind(cor_matrix[, species1], cor_matrix[, species2]) %>% rowSums(na.rm = T)
+) %>%
+
+  # Add trait type information
+  left_join(trait_types, by = c("trait" = "Trait")) %>%
+  mutate(
+    category = case_when(
+      sig_species1 & sig_species2 ~ "Both significant",
+      sig_species1 & !sig_species2 ~ "HS significant",
+      !sig_species1 & sig_species2 ~ "HB significant",
+      TRUE ~ "Neither_Significant"
+    )
+  ) %>%
+  # Filter out traits that are not significant in either species
+  filter(category != "Neither_Significant") %>%
+  # Order by type first (Environment, then Phenotype), then by significance, then by correlation strength
+  dplyr::arrange(
+    factor(type, levels = c("Environment", "Phenotype")),
+    factor(category, levels = c("Both significant", "HS significant", "HB significant")),
+    desc(sum_cor)
+  )
+
+# Reorder matrices
+ordered_traits <- trait_categories$trait
+cor_matrix_ordered <- cor_matrix[ordered_traits, ]
+pval_matrix_ordered <- pval_matrix[ordered_traits, ]
+# 
+# Create combined labels (correlation + asterisk)
+label_matrix <- matrix("", nrow = nrow(cor_matrix_ordered), ncol = ncol(cor_matrix_ordered))
+rownames(label_matrix) <- rownames(cor_matrix_ordered)
+colnames(label_matrix) <- colnames(cor_matrix_ordered)
+
+for(i in 1:nrow(label_matrix)) {
+  for(j in 1:ncol(label_matrix)) {
+    cor_val <- round(cor_matrix_ordered[i, j], 2)
+    asterisk <- pval_matrix_ordered[i, j]
+    if(asterisk != "") {
+      label_matrix[i, j] <- paste0(cor_val, asterisk)
+    } else {
+      label_matrix[i, j] <- as.character(cor_val)
+    }
+  }
+}
+
+# Create gaps - separate Environment from Phenotype, and significance categories within each
+# Calculate cumulative sizes for gaps
+env_categories <- trait_categories %>% filter(type == "Environment")
+phen_categories <- trait_categories %>% filter(type == "Phenotype")
+
+# Function to calculate gaps for a type
+calculate_type_gaps <- function(type_data, start_pos = 0) {
+  if(nrow(type_data) == 0) return(numeric(0))
+  
+  batch_sizes <- table(factor(type_data$category, 
+                             levels = c("Both significant", "HS significant", "HB significant")))
+  batch_sizes <- batch_sizes[batch_sizes > 0]  # Only non-zero batches
+  
+  if(length(batch_sizes) <= 1) return(numeric(0))
+  
+  cumsum_sizes <- cumsum(batch_sizes) + start_pos
+  return(cumsum_sizes[-length(cumsum_sizes)])  # Remove last element
+}
+
+# Calculate gaps
+env_gaps <- calculate_type_gaps(env_categories, 0)
+phen_gaps <- calculate_type_gaps(phen_categories, nrow(env_categories))
+
+# Combine gaps: environment internal gaps + environment/phenotype boundary + phenotype internal gaps
+gaps_row <- c(env_gaps, nrow(env_categories), phen_gaps)
+gaps_row <- gaps_row[gaps_row > 0 & gaps_row < nrow(trait_categories)]  # Remove invalid gaps
+# Create dual annotations
+trait_annotation <- data.frame(
+  Type = trait_categories$type[match(ordered_traits, trait_categories$trait)],
+  Significance = trait_categories$category[match(ordered_traits, trait_categories$trait)]
+)
+rownames(trait_annotation) <- ordered_traits
+
+# Color palette for both annotations
+annotation_colors <- list(
+  Type = c(
+    "Environment" = "#2E8B57",    # Sea Green
+    "Phenotype" = "#8B4513"       # Saddle Brown
+  ),
+  Significance = c(
+    "Both significant" = "#E31A1C",    # Red
+    "HS significant" = "#FF7F00",      # Orange  
+    "HB significant" = "#1F78B4"       # Blue
+  )
+)
+
+# Make the Environment/Phenotype gap larger by duplicating it
+if(nrow(env_categories) > 0 & nrow(phen_categories) > 0) {
+  env_phen_gap_pos <- nrow(env_categories)
+  gaps_row <- sort(c(gaps_row, env_phen_gap_pos))  # Add extra gap
+}
+
+
+svglite::svglite(
+  filename = file.path(path_plots, "Heatmap_Correlations.svg"),
+  # width = 4,
+  height = max(5.5, nrow(cor_matrix_ordered) * 0.3),  # Dynamic height based on number of traits
+  bg = "transparent"
+)
+
+# svglite::svglite(
+#   filename = file.path(path_plots, "Heatmap_Correlations_R.svg"),
+#   # width = 4,
+#   height = 5.5,
+#   bg = "transparent"
+# )
+
+# Create the pheatmap with dual annotations
+pheatmap(
+  cor_matrix_ordered,
+  display_numbers = label_matrix,
+  number_color = "black",
+  fontsize_number = 8,
+  cluster_rows = FALSE,
+  cluster_cols = FALSE,
+  color = colorRampPalette(c("#2166AC", "white", "#B2182B"))(100),
+  breaks = seq(-0.4, 0.4, length.out = 101),
+  gaps_row = gaps_row,
+  annotation_row = trait_annotation,
+  annotation_colors = annotation_colors,
+  fontsize = 10,
+  fontsize_row = 9,
+  fontsize_col = 10,
+  angle_col = 45,
+  cellwidth = 50,
+  cellheight = 15,
+  border_color = "white",
+  na_col = "grey90"
+  # main = "Correlation Heatmap: Environment and Phenotype Traits"
+)
+
+dev.off()
+```
+
+
+## Cor reduced
+
+```{r fig.height=7.5}
+col_to_keep_HS = c(climvars_HSHB, soilvars_HSHB, phenvars_HS)
+col_to_keep_HB = c(climvars_HSHB, soilvars_HSHB, phenvars_HB)
+
+                                                    # Spontaneum
+cors_rHS <-
+  SponPhenGS_R %>% 
+    dplyr::select(col_to_keep_HS, -site) %>%
+    apply(2 , function(x) {
+        cortest = corr.test(SponPhenGS_R$GS_Mean_Mbp, x)
+        corval = round(cortest$r, 2)
+        corPval = format_p(cortest$p, stars = T, name = NULL)
+        c(corval, corPval)
+    }) %>% 
+    t %>% 
+    as.data.frame %>% 
+    dplyr::rename_with(~c('CorHS', 'p-valueHS'))
+                                                    # Bulbosum #
+cors_rHB <-
+  BulbPhenGS_R %>% 
+    dplyr::select(col_to_keep_HB) %>%
+    apply(2 , function(x) {
+        cortest = corr.test(BulbPhenGS_R$GS_Mean_Mbp, x)
+        corval = round(cortest$r, 2)
+        corPval = format_p(cortest$p, stars = T, name = NULL)
+        c(corval, corPval)
+    }) %>% 
+    t() %>% 
+    as.data.frame() %>% 
+    dplyr::rename_with(~c('CorHB', 'p-valueHB'))
+# Merge and save
+cors_rHSHB <-
+  merge(cors_rHS, cors_rHB, by = 0, all = T) %>%
+    dplyr::rename(Trait = 'Row.names') %>%
+    dplyr::mutate(Trait = Trait %>% as.character,
+                  CorHS = CorHS %>% as.numeric,
+                  CorHB = CorHB %>% as.numeric) %>%
+  dplyr::mutate(starsHS = `p-valueHS` %>% str_extract('\\*') %>% nchar %>% replace_na(0),
+                starsHB = `p-valueHB` %>% str_extract('\\*') %>% nchar %>% replace_na(0),
+                stars = starsHS + starsHB ) %>%
+  dplyr::filter(stars != 0) %>%
+  dplyr::arrange(desc(stars), desc(starsHS), desc(starsHB))
+
+
+cors_rHSHB %>%
+  dplyr::select(-starsHS, -starsHB, -stars) %>%
+  ggpubr::ggtexttable()
+
+
+
+#envcorSB %>% write.table(paste0(path_tables, 'EnvGScor_SB.tsv'), sep='\t', row.names=F)
+```
+
+
+### Check another trait's correlations
+
+```{r warning = F, fig.width =15, fig.height=15}
+# Spontaneum
+trait_corHS <-
+  cors_rHSHB %>%
+    dplyr::filter(starsHS == 1) %>%
+    .$Trait
+
+corplot_lst <-
+  lapply(trait_corHS, function(trait){
+     SponPhenGS %>%
+        ggplot(aes_string(trait, 'GS_Mean_Mbp')) +
+          geom_label(aes(label = as.factor(site), color = as.factor(site))) +
+          geom_smooth(method = 'lm') +
+          plot_theme +
+          theme(legend.position = 'none')
+    })
+
+
+cowplot::plot_grid(plotlist = corplot_lst)
+
+# Bulbosum
+trait_corHB <-
+  cors_rHSHB %>%
+    dplyr::filter(starsHB == 1) %>%
+    .$Trait
+
+corplot_lst <-
+  lapply(trait_corHB, function(trait){
+     BulbPhenGS %>%
+        ggplot(aes_string(trait, 'GS_Mean_Mbp')) +
+          geom_label(aes(label = as.factor(site), color = as.factor(site))) +
+          geom_smooth(method = 'lm') +
+          plot_theme +
+          theme(legend.position = 'none')
+    })
+
+
+cowplot::plot_grid(plotlist = corplot_lst)
+```
+
+# Env x Trait cor
+
+
+## Calc
+
+```{r}
+library(data.table)
+library(dplyr)
+library(purrr) # For map_lgl
+
+pairwise_correlations <- function(SponPhenGS_R, BulbPhenGS_R, phen_vars, env_vars) {
+
+  cor_dt_hm <- data.table(
+    phen = character(),
+    env = character(),
+    pval_HS = numeric(),
+    r_HS = numeric(),
+    pval_HB = numeric(),
+    r_HB = numeric(),
+    delta = numeric()
+  )
+
+  # Determine which phen variables exist in each dataset
+  phen_in_HS <- names(SponPhenGS_R)
+  phen_in_HB <- names(BulbPhenGS_R)
+
+  for (phen in phen_vars) {
+    for (env in env_vars) {
+
+      # Initialize values for HS and HB
+      pval_HS_val <- NA_real_
+      r_HS_val <- NA_real_
+      pval_HB_val <- NA_real_
+      r_HB_val <- NA_real_
+
+      # Correlation for SponPhenGS_R (HS)
+      if (phen %in% phen_in_HS && env %in% names(SponPhenGS_R)) {
+        if (sum(!is.na(SponPhenGS_R[[phen]]) & !is.na(SponPhenGS_R[[env]])) >= 2) { # Ensure at least 2 complete pairs
+          cor_HS <- cor.test(SponPhenGS_R[[phen]], SponPhenGS_R[[env]], use = "pairwise.complete.obs", method = "pearson")
+          pval_HS_val <- cor_HS$p.value
+          r_HS_val <- cor_HS$estimate
+        }
+      }
+
+      # Correlation for BulbPhenGS_R (HB)
+      if (phen %in% phen_in_HB && env %in% names(BulbPhenGS_R)) {
+        if (sum(!is.na(BulbPhenGS_R[[phen]]) & !is.na(BulbPhenGS_R[[env]])) >= 2) { # Ensure at least 2 complete pairs
+          cor_HB <- cor.test(BulbPhenGS_R[[phen]], BulbPhenGS_R[[env]], use = "pairwise.complete.obs", method = "pearson")
+          pval_HB_val <- cor_HB$p.value
+          r_HB_val <- cor_HB$estimate
+        }
+      }
+
+      # Calculate delta if both r_HS and r_HB are available
+      delta_val <- NA_real_
+      if (!is.na(r_HS_val) && !is.na(r_HB_val)) {
+        delta_val <- r_HS_val - r_HB_val
+      }
+
+      new_row <- data.table(
+        phen = phen,
+        env = env,
+        pval_HS = pval_HS_val,
+        r_HS = r_HS_val,
+        pval_HB = pval_HB_val,
+        r_HB = r_HB_val,
+        delta = delta_val
+      )
+
+      cor_dt_hm <- rbind(cor_dt_hm, new_row)
+    }
+  }
+
+  return(cor_dt_hm)
+}
+
+cors_dt <-
+  pairwise_correlations(SponPhenGS_R,
+                      BulbPhenGS_R,
+                      phen_vars = c(phenvars_HS, phenvars_HB) %>% unique,
+                      env_vars = c(climvars_HSHB, soilvars_HSHB)
+                      )
+# Save for supp:
+cors_dt %>%
+  fwrite('../results/tables/Cor_Env_x_Trait_Joint_R.tsv', sep = '\t')
+
+cors_dt_hm <-
+  cors_dt %>%
+    dplyr::arrange(phen, desc(abs(delta))) %>%
+    dplyr::filter(phen %in%  c('Days_to_Flower', 'Grain_weight', 'Tiller_Number', 'Spike_Length') & env %in% c("Precipitation", 'March', 'December', 'PHIKCL_1km', 'Sand', 'Silt', 'CRFVOL_1km', 'SNDPPT_1km', 'Carbon_Total' )) %>%
+    .[-c(3,7,10:13,15,18,22,24
+         ,26,
+         27,29,34,35,36),]
+
+```
+
+## HM
+
+```{r}
+# Function to create EnvXphen correlation heatmap
+create_envxphen_heatmap <- function(data, output_path, filename = "Heatmap_EnvXphen_Correlations.svg") {
+  
+  # Load required libraries
+  library(dplyr)
+  library(tidyr)
+  library(pheatmap)
+  library(svglite)
+  
+  # Function to convert p-values to asterisks
+  pval_to_asterisk <- function(pval) {
+    case_when(
+      is.na(pval) ~ "",
+      pval < 0.001 ~ "***",
+      pval < 0.01 ~ "**", 
+      pval < 0.05 ~ "*",
+      TRUE ~ ""
+    )
+  }
+  
+  # Prepare data in long format for both species
+  data_long <- data %>%
+    # Create rows for HS
+    select(phen, env, pval_HS, r_HS) %>%
+    rename(pval = pval_HS, cor = r_HS) %>%
+    mutate(species = "HS") %>%
+    # Bind with HB data
+    bind_rows(
+      data %>%
+        select(phen, env, pval_HB, r_HB) %>%
+        rename(pval = pval_HB, cor = r_HB) %>%
+        mutate(species = "HB")
+    ) %>%
+    # Handle missing correlations
+    mutate(
+      cor = as.numeric(cor),
+      cor = ifelse(is.na(cor), 0, cor),
+      pval_asterisk = pval_to_asterisk(pval),
+      is_significant = pval < 0.05 & !is.na(pval),
+      # Special handling for Grain_weight - mark as absent in HB rather than non-significant
+      is_absent = is.na(pval) & species == "HB" & phen == "Grain_weight"
+    )
+  
+  # Get species names
+  species_names <- c("HS", "HB")
+  
+  # Create trait identifier (combining phen and env)
+  data_long <- data_long %>%
+    mutate(trait = paste(phen, env, sep = "_x_"))
+  
+  # Create matrices for correlation values and significance
+  cor_matrix <- data_long %>%
+    select(trait, species, cor) %>%
+    pivot_wider(names_from = species, values_from = cor, values_fill = NA) %>%
+    column_to_rownames("trait") %>%
+    as.matrix()
+  
+  sig_matrix <- data_long %>%
+    select(trait, species, is_significant) %>%
+    pivot_wider(names_from = species, values_from = is_significant, values_fill = FALSE) %>%
+    column_to_rownames("trait") %>%
+    as.matrix()
+  
+  pval_matrix <- data_long %>%
+    select(trait, species, pval_asterisk) %>%
+    pivot_wider(names_from = species, values_from = pval_asterisk, values_fill = "") %>%
+    column_to_rownames("trait") %>%
+    as.matrix()
+  
+  # Create absence matrix for special handling
+  absent_matrix <- data_long %>%
+    select(trait, species, is_absent) %>%
+    pivot_wider(names_from = species, values_from = is_absent, values_fill = FALSE) %>%
+    column_to_rownames("trait") %>%
+    as.matrix()
+  
+  # Get trait information for ordering
+  trait_info <- data_long %>%
+    select(trait, phen, env) %>%
+    distinct() %>%
+    mutate(
+      type = "EnvXphen",  # All are environment x phenotype interactions
+      phen_category = case_when(
+        phen %in% c("Days_to_Flower") ~ "Flowering time",
+        phen %in% c("Tiller_Number") ~ "Tiller number",
+        phen %in% c("Spike_Length") ~ 'Spike length',
+        phen %in% c("Grain_weight") ~ "Grain weight",
+        TRUE ~ "Other"
+      )
+    )
+  
+  # Desired order
+  desired_order = c("Days_to_Flower","Tiller_Number", 'Spike_Length', "Grain_weight")
+
+  # Smart ordering: Group by phenotype category, then by significance pattern
+  trait_categories <- data.frame(
+    trait = rownames(cor_matrix),
+    sig_HS = sig_matrix[, "HS"],
+    sig_HB = sig_matrix[, "HB"], 
+    absent_HB = absent_matrix[, "HB"],
+    sum_cor = cor_matrix[, "HS"] + cor_matrix[, "HB"]
+  ) %>%
+    # Add trait information
+    left_join(trait_info, by = "trait") %>%
+    mutate(
+      category = case_when(
+        absent_HB ~ "HS only (absent in HB)",
+        sig_HS & sig_HB ~ "Both significant",
+        sig_HS & !sig_HB ~ "HS significant",
+        !sig_HS & sig_HB ~ "HB significant", 
+        TRUE ~ "Neither significant"
+      )
+    ) %>%
+    # Filter out traits that are not significant in either species (unless absent)
+    filter(category != "Neither significant") %>%
+    # Order by phenotype category, then by correlation strength
+    arrange(
+      factor(phen, levels = c(desired_order, "Other")),
+      desc(sum_cor)
+    )
+  
+  # Reorder matrices
+  ordered_traits <- trait_categories$trait
+  cor_matrix_ordered <- cor_matrix[ordered_traits, ]
+  pval_matrix_ordered <- pval_matrix[ordered_traits, ]
+  absent_matrix_ordered <- absent_matrix[ordered_traits, ]
+  
+  # Extract environmental factor names for display
+  env_names <- trait_categories$env[match(ordered_traits, trait_categories$trait)]
+  
+  # Create combined labels (correlation + asterisk, with special handling for absent values)
+  label_matrix <- matrix("", nrow = nrow(cor_matrix_ordered), ncol = ncol(cor_matrix_ordered))
+  rownames(label_matrix) <- rownames(cor_matrix_ordered)
+  colnames(label_matrix) <- colnames(cor_matrix_ordered)
+  
+  # Create custom row labels for display (environmental factors only)
+  row_labels <- env_names
+  names(row_labels) <- rownames(cor_matrix_ordered)
+  
+  for(i in 1:nrow(label_matrix)) {
+    for(j in 1:ncol(label_matrix)) {
+      if(absent_matrix_ordered[i, j]) {
+        label_matrix[i, j] <- NA
+      } else {
+        cor_val <- round(cor_matrix_ordered[i, j], 2)
+        asterisk <- pval_matrix_ordered[i, j]
+        label_matrix[i, j] <- paste0(cor_val, asterisk)
+      }
+    }
+  }
+  
+  gaps_row <- trait_categories$phen %>% table %>% as.data.frame %>% setNames(c('Trait', 'Freq')) %>% dplyr::arrange(match(Trait, desired_order)) %>% .$Freq %>% cumsum
+  
+  # Create annotations - only phenotype category
+  trait_annotation <- data.frame(
+    Phenotype = trait_categories$phen_category[match(ordered_traits, trait_categories$trait)]
+  )
+  rownames(trait_annotation) <- rownames(cor_matrix_ordered)
+  
+  # Color palette for annotations
+  annotation_colors <- list(
+    Phenotype = c(
+      "Flowering time" = "#E31A1C",     # Orange-red
+      "Tiller number" = "#1F78B4",      # Green
+      "Spike length"   = "#6A3D9A",    # Purple
+      "Grain weight" = "#FF7F00"       # Orange  
+     )
+  )
+  # Create the heatmap
+  svglite::svglite(
+    filename = file.path(output_path, filename),
+    height = max(5.5, nrow(cor_matrix_ordered) * 0.3),  # Dynamic height based on number of traits
+    bg = "transparent"
+  )
+  
+  # Set correlation values for absent traits to NA for proper visualization
+  cor_matrix_plot <- cor_matrix_ordered
+  cor_matrix_plot[absent_matrix_ordered] <- NA
+  
+  pheatmap(
+    cor_matrix_plot,
+    display_numbers = label_matrix,
+    number_color = "black",
+    fontsize_number = 8,
+    cluster_rows = FALSE,
+    cluster_cols = FALSE,
+    color = colorRampPalette(c("#2166AC", "white", "#B2182B"))(100),
+    breaks = seq(-0.8, 0.8, length.out = 101),  # Adjusted range for correlation data
+    gaps_row = gaps_row,
+    annotation_row = trait_annotation,
+    annotation_colors = annotation_colors,
+    fontsize = 10,
+    fontsize_row = 9,
+    fontsize_col = 10,
+    angle_col = 45,
+    cellwidth = 50,
+    cellheight = 15,
+    border_color = "white",
+    na_col = "grey90",  # Color for absent values
+    labels_row = row_labels  # Use custom environmental factor labels
+  )
+  
+  dev.off()
+  
+  # Return summary information
+  cat("Heatmap created successfully!\n")
+  cat("Number of EnvXphen correlations:", nrow(trait_categories), "\n")
+  cat("Phenotype categories:\n") 
+  print(table(trait_categories$phen_category))
+}
+
+# Example usage:
+# create_envxphen_heatmap(your_data, path_plots, "Heatmap_EnvXphen_Correlations.svg")
+# Example usage:
+create_envxphen_heatmap(cors_dt_hm, '../results/plots/', "Heatmap_EnvXphen_Correlations.svg")
+```
+
+
+## Full HM Env x Trait
+
+```{r fig.width = 8, fig.height = 8}
+#TODO make publishable for supplamentary
+library(corrplot)
+library(psych)
+
+create_correlation_heatmap <- function(data, trait_vars) {
+  
+  # Select only the trait variables and remove rows with all NA
+  clean_data <- data %>%
+    select(all_of(trait_vars)) %>%
+    filter(rowSums(is.na(.)) < length(trait_vars))
+  
+  # Calculate correlations and p-values using psych package
+  cor_result <- corr.test(clean_data, adjust = "fdr")
+  
+  # Extract correlation matrix and p-values
+  cor_matrix <- cor_result$r
+  p_matrix <- cor_result$p
+  
+  # Mask non-significant correlations
+  cor_matrix[p_matrix >= 0.05] <- NA
+  
+  # Create the heatmap
+  corrplot(cor_matrix, 
+           method = "color",
+           type = "upper",
+           order = "hclust",
+           tl.cex = 0.7,
+           tl.col = "black",
+           tl.srt = 45,
+           col = colorRampPalette(c("#2166ac", "white", "#d73027"))(100),
+           na.label = " ",
+           na.label.col = "white",
+           addCoef.col = "black",
+           number.cex = 0.5,
+           number.digits = 2,
+           diag = FALSE)
+}
+
+library(corrplot)
+library(psych)
+
+create_correlation_heatmap <- function(data, trait_vars) {
+  
+  # Select only the trait variables and remove rows with all NA
+  clean_data <- data %>%
+    select(all_of(trait_vars)) %>%
+    drop_na()  # Remove rows with any NA values
+  
+  # Calculate correlations and p-values
+  cor_result <- corr.test(clean_data, adjust = "fdr")
+  
+  # Extract matrices
+  cor_matrix <- cor_result$r
+  p_matrix <- cor_result$p
+  
+  # Create a version for clustering (no NAs)
+  cor_for_clustering <- cor_matrix
+  
+  # Mask non-significant correlations AFTER clustering
+  cor_display <- cor_matrix
+  cor_display[p_matrix >= 0.05] <- 0  # Use 0 instead of NA for display
+  
+  # Create the heatmap
+  corrplot(cor_display, 
+           method = "color",
+           type = "upper",
+           order = "hclust",
+           tl.cex = 0.7,
+           tl.col = "black",
+           tl.srt = 45,
+           col = colorRampPalette(c("#2166ac", "white", "#d73027"))(100),
+           addCoef.col = "black",
+           number.cex = 0.5,
+           number.digits = 2,
+           diag = FALSE,
+           # Add significance markers
+           p.mat = p_matrix,
+           sig.level = 0.05,
+           insig = "blank")  # This will blank out non-significant correlations
+}
+
+```
+
+
+### Plot
+
+```{r fig.width = 11, fig.height=11, dpi = 600}
+# For HS data
+hs_traits <- c(setdiff(phenvars_HS, c('Z10_GDD', 'Z11_GDD', 'Z5_GDD', 'harvest_index', 'spike_density')), 
+               climvars_HSHB, 
+               setdiff(soilvars_HSHB, metagenomicvars_HSHB)
+                       )
+create_correlation_heatmap(SponPhenGS_R, hs_traits)
+# ggsave('../results/plots/envXtrait_HS.png', width = 15, height = 15, dpi = 600)
+
+# For HB data  
+hb_traits <- c(phenvars_HB, 
+               climvars_HSHB, 
+               setdiff(soilvars_HSHB, metagenomicvars_HSHB)
+               )
+create_correlation_heatmap(BulbPhenGS_R, hb_traits)
+# ggsave('../results/plots/envXtrait_HB.png', hs_fullhm, width = 15, height = 15, dpi = 600)
+```
+
+# Multicolinearity check
+
+```{r, fig.width=25, fig.height=25, echo=F, message=F}
+
+# SponPhenGS %>% 
+#   dplyr::select(col_to_keep_HS, -site) %>%
+#   cor() %>% 
+#   corrplot(
+#     # method = 'number', 
+#     # type = 'lower',
+#     bg ='black',
+#     order = 'hclust',
+#     is.corr = T)
+# ggsave(paste0(path_plots, 'MultiCor_S.png'))
+```
+
+We can drop December and March and keep Elevation, because it's less correlate with Precipitation.
+
+
+# Autocorelation test
+
+## Prepare data
+
+prepare only env predictors
+
+```{r}
+remove_multicollinear <- function(data, response, threshold = 5) {
+  predictors <- setdiff(names(data), response)
+  formula <- as.formula(paste(response, "~", paste(predictors, collapse = "+")))
+  
+  # Step 1: Remove aliased (perfectly collinear) variables
+  # Perfect collinearity happens when one variable is an exact mathematical combination of other variables. Think of it like this:
+  model_initial <- lm(formula, data = data)
+  aliased <- alias(model_initial)$Complete
+  if (!is.null(aliased)) {
+    aliased_vars <- rownames(aliased)
+    message("Removing aliased (perfectly collinear) variables: ", paste(aliased_vars, collapse = ", "))
+    predictors <- setdiff(predictors, aliased_vars)
+  }
+
+  # Update formula
+  formula <- as.formula(paste(response, "~", paste(predictors, collapse = "+")))
+
+  # Step 2: Iteratively remove high VIF variables
+  repeat {
+    model <- lm(formula, data = data)
+    vif_vals <- car::vif(model)
+
+    if (all(vif_vals < threshold)) break
+
+    var_to_remove <- names(which.max(vif_vals))
+    message("Removing variable due to high VIF: ", var_to_remove, " (VIF = ", round(max(vif_vals), 2), ")")
+
+    predictors <- setdiff(predictors, var_to_remove)
+    formula <- as.formula(paste(response, "~", paste(predictors, collapse = "+")))
+  }
+
+  return(predictors)
+}
+
+library(magrittr)
+
+                                        # Spontaneum
+predictors_env = setdiff(c(climvars_HSHB, soilvars_HSHB), c('longitude', 'latitude', 'Elevation'))
+targetname = 'GS_Mean_Mbp'
+metavars = c('Elevation', 'site', 'longitude', 'latitude')
+Nskip = length(metavars) + 1
+# Prepare data:
+SponPhenGS_lm = SponPhenGS[c(targetname, metavars, predictors_env)]
+## 1. Remove constant columns
+SponPhenGS_lm <- SponPhenGS_lm[, sapply(SponPhenGS_lm, function(x) var(x, na.rm = TRUE) > 0)]
+# 2. Log-transform skewed variables
+vars_to_log <- SponPhenGS_lm[-c(1:Nskip)] %>% .[,sapply(., function(x) max(x)/min(x) > 10)] %>% colnames
+SponPhenGS_lm %<>%
+    mutate(across(all_of(vars_to_log), ~ log1p(.)))
+# 4. remove na 
+SponPhenGS_lm %<>%
+  na.omit
+# Subset dataset
+SponPhenGS_R_lm <- SponPhenGS_lm %>% dplyr::filter(site %in% (SponPhenGS_R$site %>% unique) )
+# 5. Drop multicolinear
+predictors_env_noCor_HS <- 
+  remove_multicollinear(SponPhenGS_lm %>% dplyr::select(-metavars), 
+                        'GS_Mean_Mbp', threshold = 5)
+# 3. Scale numeric predictors
+vars_to_scale <- setdiff(names(SponPhenGS_lm), c(targetname, metavars) )
+SponPhenGS_lm %<>%
+    mutate(across(all_of(vars_to_scale), scale))
+SponPhenGS_R_lm %<>%
+    mutate(across(all_of(vars_to_scale), scale))
+                                        # Bulbosum
+# Prepare data:
+BulbPhenGS_lm = BulbPhenGS[c(targetname, metavars, predictors_env)]
+# 0. replace na with mean
+BulbPhenGS_lm %>% apply(2, function(x) x %>% is.na %>% sum)
+col_to_replace_na <- BulbPhenGS_lm[apply(BulbPhenGS_lm, 2, function(x) x %>% is.na %>% any)] %>% names
+BulbPhenGS_lm %<>% na_to_mean(col_to_replace_na)
+## 1. Remove constant columns
+BulbPhenGS_lm <- BulbPhenGS_lm[, sapply(BulbPhenGS_lm, function(x) var(x, na.rm = TRUE) > 0)]
+# 2. Log-transform skewed variables
+vars_to_log <- BulbPhenGS_lm[-c(1:Nskip)] %>% .[,sapply(., function(x) max(x)/min(x) > 10)] %>% colnames
+BulbPhenGS_lm %<>%
+    mutate(across(all_of(vars_to_log), ~ log1p(.)))
+
+# 5. Drop multicolinear
+predictors_env_noCor_HB <- 
+  remove_multicollinear(BulbPhenGS_lm %>% dplyr::select(-metavars), 
+                        'GS_Mean_Mbp', threshold = 5)
+
+# Subset dataset 
+BulbPhenGS_R_lm <- BulbPhenGS_lm %>% dplyr::filter(site %in% (BulbPhenGS_R$site %>% unique) )
+
+# 3. Scale numeric predictors
+vars_to_scale <- setdiff(names(BulbPhenGS_lm), c(metavars, targetname) )
+BulbPhenGS_lm %<>%
+    mutate(across(all_of(vars_to_scale), scale))
+BulbPhenGS_R_lm %<>%
+    mutate(across(all_of(vars_to_scale), scale))
+# Make formula for lm
+(f_HS <- as.formula(paste('GS_Mean_Mbp ~ ', paste(predictors_env_noCor_HS, collapse='+'))))
+(f_HB <- as.formula(paste('GS_Mean_Mbp ~ ',paste(predictors_env_noCor_HB, collapse='+'))))
+
+```
+
+## Test autocorrelation
+
+```{r}
+# Test Autocorelation
+SponPhenGS_lm_uniq <-
+  SponPhenGS_lm %>%
+    dplyr::group_by(site) %>%
+    dplyr::summarise(GS_Mean_Mbp = GS_Mean_Mbp %>% mean,
+                    across(all_of(c(predictors_env_noCor_HS, metavars[c(1,3,4)])), first)) %>%
+    dplyr::ungroup()
+
+SponPhenGS_lm_uniq %>%
+  lm(formula = f_HS) %>% 
+  simulateResiduals() %>%
+  testSpatialAutocorrelation(x = SponPhenGS_lm_uniq$longitude, 
+                             y = SponPhenGS_lm_uniq$latitude)
+
+                                      # Bulbosum
+BulbPhenGS_lm_uniq <-
+  BulbPhenGS_lm %>%
+    dplyr::group_by(site) %>%
+    dplyr::summarise(GS_Mean_Mbp = GS_Mean_Mbp %>% mean,
+                    across(all_of(c(predictors_env_noCor_HB, metavars[c(1,3,4)])), first)) %>%
+    dplyr::ungroup()
+
+BulbPhenGS_lm_uniq %>%
+  lm(formula = f_HB) %>% 
+  simulateResiduals() %>%
+  testSpatialAutocorrelation(x = BulbPhenGS_lm_uniq$longitude, 
+                             y = BulbPhenGS_lm_uniq$latitude)
+
+```
+We observed autocorrelation for HS model. This violates a key assumption of linear models and can lead to biased standard errors and misleading inference. 
+So we should include latitude and longitude in the HS model
+
+*Spatial autocorrelation suggests that nearby observations are more similar than expected by chance, and failing to account for this can bias parameter estimates and inflate type I error rates.*
+
+!!! With Reduced dataset there is no autocorrelations (due to removing higher signal desert sampling sites)
+
+
+
+# LMER
+
+
+## FUN
+
+```{r}
+simple_cluster_from_which <- function(cor_matrix, threshold = 0.95) {
+  
+  # Get the which output
+  high_cor_indices <- which(abs(cor_matrix) > threshold & abs(cor_matrix) < 1, arr.ind = TRUE)
+  
+  if (nrow(high_cor_indices) == 0) {
+    return(list())
+  }
+  
+  # Convert indices to variable names
+  var_names <- colnames(cor_matrix)
+  pairs <- data.frame(
+    var1 = var_names[high_cor_indices[, "row"]],
+    var2 = var_names[high_cor_indices[, "col"]],
+    stringsAsFactors = FALSE
+  )
+  
+  # Get unique variables that are involved in high correlations
+  all_corr_vars <- unique(c(pairs$var1, pairs$var2))
+  
+  # Build clusters by finding connected variables
+  clusters <- list()
+  remaining_vars <- all_corr_vars
+  cluster_num <- 1
+  
+  while (length(remaining_vars) > 0) {
+    # Start with first remaining variable
+    current_cluster <- remaining_vars[1]
+    remaining_vars <- remaining_vars[-1]
+    
+    # Keep adding variables that are correlated with any in current cluster
+    changed <- TRUE
+    while (changed) {
+      changed <- FALSE
+      
+      for (var in remaining_vars) {
+        # Check if this variable is correlated with any in current cluster
+        if (any(pairs$var1 %in% current_cluster & pairs$var2 == var) |
+            any(pairs$var2 %in% current_cluster & pairs$var1 == var)) {
+          current_cluster <- c(current_cluster, var)
+          remaining_vars <- remaining_vars[remaining_vars != var]
+          changed <- TRUE
+          break
+        }
+      }
+    }
+    
+    clusters[[paste0("cluster_", cluster_num)]] <- sort(current_cluster)
+    cluster_num <- cluster_num + 1
+  }
+  
+  return(clusters)
+}
+
+# Usage:
+# clusters <- simple_cluster_from_which(cor_matrix, threshold = 0.95)
+# clusters
+
+check_lmer_model <- function(model, data, response_var = "GS_Mean_Mbp") {
+  cat("Summary of mixed model:\n")
+  print(summary(model))
+  
+  # R² (marginal and conditional)
+  r2 <- MuMIn::r.squaredGLMM(model)
+  cat("\nR² values:\n")
+  print(r2)
+  
+  # RMSE
+  rmse <- sqrt(mean(residuals(model)^2))
+  cat("\nRMSE:", round(rmse, 3), "\n")
+  
+  # Residual plots
+  par(mfrow = c(2, 2))
+  plot(residuals(model), main = "Raw Residuals")
+  qqnorm(residuals(model)); qqline(residuals(model))
+  plot(fitted(model), residuals(model), main = "Fitted vs Residuals", xlab = "Fitted", ylab = "Residuals")
+  abline(h = 0, lty = 2)
+  hist(residuals(model), main = "Histogram of residuals", xlab = "Residuals")
+  par(mfrow = c(1, 1))
+
+  # VIF for fixed effects only if more than one predictor
+  fixed_effects <- names(fixef(model))[-1]  # exclude intercept
+  if (length(fixed_effects) >= 2) {
+    fixed_formula <- as.formula(paste(response_var, "~", paste(fixed_effects, collapse = "+")))
+    lm_model <- lm(fixed_formula, data = data)
+    cat("\nVIF for fixed effects:\n")
+    print(car::vif(lm_model))
+  } else {
+    cat("\nVIF not available (only one fixed effect).\n")
+  }
+}
+
+```
+
+## FULL
+
+Try with full datasets (not very fair comparison, due to desert samples in HS)
+
+### Load libs
+
+```{r}
+# Predictors
+# Load required packages
+library(lme4)        # Mixed-effects models
+library(MuMIn)       # Model selection and averaging
+library(performance) # Model performance metrics
+library(corrplot)    # Correlation visualization
+library(dplyr)       # Data manipulation
+library(ggplot2)     # Plotting
+library(car)         # VIF calculation
+```
+
+
+### Spontaneum
+
+FULL
+
+```{r}
+data = SponPhenGS_lm
+########################
+predictors <- setdiff(c(climvars_HSHB, soilvars_HSHB),  c('Elevation', 'longitude', 'latitude'))
+climate_vars <- setdiff(climvars_HSHB,  c('Elevation', 'longitude', 'latitude'))
+soil_vars <- soilvars_HSHB
+
+# Check before built model
+check1 = (data %>% apply(2, function(x) x %>% is.na %>% any) %>% any) == FALSE
+check2 = data[,predictors] %>% apply(2, is.numeric) %>% all
+check3 = ( ( data[,predictors] %>% apply(2, mean) %>% round(1) ) == 0 ) %>% all
+if(check1 & check2 & check3){ print('All checks passed') 
+  } else {stop('Not all checks passed - check it')}
+
+# Convert site to factor
+data$site <- as.factor(data$site)
+
+print(paste("Total predictors before filtering:", length(predictors)))
+
+# Calculate correlation matrix for predictors
+# Check for perfect correlations or near-singular matrix
+cor_matrix <- cor(data[, predictors], use = "complete.obs")
+cor_clusters = simple_cluster_from_which(cor_matrix, threshold = 0.80)
+cor_clusters
+
+print('Independent predictors:')
+predictors_independent <- predictors[!predictors %in% ( cor_clusters %>% unlist)  ]
+print(predictors_independent)
+# We have March very correlated (0.6)
+                      
+filtered_predictors <- setdiff(predictors,
+                      c(setdiff(cor_clusters$cluster_1, 'December'),
+                        setdiff(cor_clusters$cluster_2, 'Precipitation'),
+                        setdiff(cor_clusters$cluster_3, 'Organic_Material')
+                        ,setdiff(cor_clusters$cluster_4, 'SNDPPT_1km')
+                      )
+                      )
+# Buildlmer with interactions
+library(buildmer)
+
+formula_full <- as.formula(paste("GS_Mean_Mbp ~ (",
+                                paste(filtered_predictors, collapse = " + "),
+                                ")^2 + (1|site)"))
+# Full formula including random effect and all 2-way interactions
+# Run buildmer with full scope
+
+# model <- buildmer(formula_full, 
+#                   data = data, 
+#                   buildmerControl = list( include = c('(1|site)'
+#                                                       ,'Precipitation:CRFVOL_1km'
+#                                                       ) )
+#                   )
+# best_model = model@model
+# summary(best_model)
+# r2(best_model)
+
+# With REML = T (should improve a little)
+# best_formula_HS = formula(best_model)
+
+
+
+# Try to remove some unimportant predictors
+# like CRFVOL_1km
+best_formula_HS_reduced = as.formula(' GS_Mean_Mbp ~ 1 + Precipitation:CRFVOL_1km + Inorganic_Carbon + Inorganic + EC + PHIHOX_1km + Precipitation + (1 | site)')
+best_model_reml_HS = lmerTest::lmer(best_formula_HS_reduced, data = data, REML = T)
+summary(best_model_reml_HS)
+r2(best_model_reml_HS)
+
+# test VIF
+model_vif = lm(GS_Mean_Mbp ~ 1 + CRFVOL_1km + Inorganic_Carbon + Inorganic + EC + PHIHOX_1km + Precipitation, 
+    data = data)
+vif(model_vif)
+
+
+# Test model statistics
+check_lmer_model(best_model_reml_HS, data = data, response_var = 'GS_Mean_Mbp')
+```
+FINAL MODEL
+
+Linear mixed model fit by REML. t-tests use Satterthwaite's method ['lmerModLmerTest']
+Formula: best_formula_HS_reduced
+   Data: data
+
+REML criterion at convergence: 3078.8
+
+Scaled residuals: 
+    Min      1Q  Median      3Q     Max 
+-2.9700 -0.5509 -0.0110  0.5154  2.9025 
+
+Random effects:
+ Groups   Name        Variance Std.Dev.
+ site     (Intercept)  356     18.87   
+ Residual             3378     58.12   
+Number of obs: 283, groups:  site, 29
+
+Fixed effects:
+                         Estimate Std. Error       df t value Pr(>|t|)    
+(Intercept)              4837.367      5.046   21.468 958.572  < 2e-16 ***
+Inorganic_Carbon          -23.967      5.633   21.370  -4.255 0.000342 ***
+Inorganic                 -14.342      5.714   21.027  -2.510 0.020325 *  
+EC                         20.146      7.778   21.388   2.590 0.016930 *  
+PHIHOX_1km                 13.932      6.689   21.309   2.083 0.049497 *  
+Precipitation              19.374      9.810   21.323   1.975 0.061367 .  
+Precipitation:CRFVOL_1km  -31.957      6.814   21.038  -4.690 0.000124 ***
+
+Signif. codes:  0 ‘***’ 0.001 ‘**’ 0.01 ‘*’ 0.05 ‘.’ 0.1 ‘ ’ 1
+
+Correlation of Fixed Effects:
+            (Intr) Inrg_C Inrgnc EC     PHIHOX Prcptt
+Inrgnc_Crbn  0.068                                   
+Inorganic    0.083  0.262                            
+EC          -0.014 -0.336 -0.307                     
+PHIHOX_1km  -0.054 -0.279 -0.072  0.399              
+Precipitatn -0.117 -0.308 -0.315  0.647  0.645       
+Pr:CRFVOL_1  0.219  0.308  0.368 -0.058 -0.263 -0.513
+# R2 for Mixed Models
+
+  Conditional R2: 0.297
+     Marginal R2: 0.223
+
+
+### Bulbosum
+
+FULL (didn't remove 4 site)
+
+```{r}
+data = BulbPhenGS_lm
+########################
+predictors <- setdiff(c(climvars_HSHB, soilvars_HSHB),  c('Elevation', 'longitude', 'latitude'))
+climate_vars <- setdiff(climvars_HSHB,  c('Elevation', 'longitude', 'latitude'))
+soil_vars <- soilvars_HSHB
+
+# Check before built model
+check1 = (data %>% apply(2, function(x) x %>% is.na %>% any) %>% any) == FALSE
+check2 = data[,predictors] %>% apply(2, is.numeric) %>% all
+check3 = ( ( data[,predictors] %>% apply(2, mean) %>% round(1) ) == 0 ) %>% all
+if(check1 & check2 & check3){ print('All checks passed') 
+  } else {stop('Not all checks passed - check it')}
+
+# Convert site to factor
+data$site <- as.factor(data$site)
+
+print(paste("Total predictors before filtering:", length(predictors)))
+
+# Calculate correlation matrix for predictors
+# Check for perfect correlations or near-singular matrix
+cor_matrix <- cor(data[, predictors], use = "complete.obs")
+cor_clusters = simple_cluster_from_which(cor_matrix, threshold = 0.80)
+cor_clusters
+
+print('Independent predictors:')
+predictors_independent <- predictors[!predictors %in% ( cor_clusters %>% unlist)  ]
+print(predictors_independent)
+# We have March very correlated (0.6)
+                      
+filtered_predictors <- setdiff(predictors,
+                      c(setdiff(cor_clusters$cluster_1, 'December'),
+                        setdiff(cor_clusters$cluster_2, 'Organic_Material'),
+                        setdiff(cor_clusters$cluster_3, 'Sand')
+                        ,setdiff(cor_clusters$cluster_4, 'SNDPPT_1km')
+                      )
+                      )
+# Buildlmer with interactions
+library(buildmer)
+
+formula_full <- as.formula(paste("GS_Mean_Mbp ~ (",
+                                paste(filtered_predictors, collapse = " + "),
+                                ")^2 + (1|site)"))
+# Full formula including random effect and all 2-way interactions
+
+# Run buildmer with full scope
+# model <- buildmer(formula_full, 
+#                   data = data, 
+#                   buildmerControl = list( include = c('(1|site)'
+#                                                       , 'Precipitation:CRFVOL_1km'
+#                                                       ) )
+#                   )
+# best_model = model@model
+# summary(best_model)
+# r2(best_model)
+# # With REML = T (should improve a little)
+# best_formula_HB_reduced = formula(best_model)
+
+
+# GS_Mean_Mbp ~ 1 + Precipitation:CRFVOL_1km + Clay + CECSOL_1km + 
+    # CRFVOL_1km + Organic_Material + Clay:Organic_Material + Field_capacity + 
+    # Field_capacity:Organic_Material + (1 | site)
+
+
+# Try to remove some unimportant predictors
+# like Field_capacity, Organic_Material
+best_formula_HB_reduced_nr = as.formula('GS_Mean_Mbp ~ 1 + Precipitation:CRFVOL_1km + CECSOL_1km + CRFVOL_1km + Clay:Organic_Material + Field_capacity:Organic_Material + (1 | site)')
+best_model_reml_HB = lmerTest::lmer(best_formula_HB_reduced_nr, data = data, REML = T)
+summary(best_model_reml_HB)
+r2(best_model_reml_HB)
+
+# test VIF
+model_vif = lm(GS_Mean_Mbp ~ Precipitation + pH + Carbon_Total + December + PHIHOX_1km + 
+    Organic_Material, 
+    data = data)
+vif(model_vif)
+
+
+# Test model statistics
+check_lmer_model(best_model_reml_HB, data = data, response_var = 'GS_Mean_Mbp')
+```
+FINAL MODEL:  
+Linear mixed model fit by REML. t-tests use Satterthwaite's method ['lmerModLmerTest']
+Formula: best_formula_HB_reduced_nr
+   Data: data
+
+REML criterion at convergence: 2379.4
+
+Scaled residuals: 
+    Min      1Q  Median      3Q     Max 
+-3.3718 -0.5615 -0.0434  0.4705  3.6731 
+
+Random effects:
+ Groups   Name        Variance Std.Dev.
+ site     (Intercept)  112.1   10.59   
+ Residual             2016.0   44.90   
+Number of obs: 230, groups:  site, 23
+
+Fixed effects:
+                                Estimate Std. Error       df t value Pr(>|t|)    
+(Intercept)                     3777.712      4.711   17.000 801.963  < 2e-16 ***
+CECSOL_1km                         9.749      5.018   17.000   1.943 0.068819 .  
+CRFVOL_1km                        14.153      4.088   17.000   3.462 0.002978 ** 
+Precipitation:CRFVOL_1km         -23.307      4.868   17.000  -4.788 0.000171 ***
+Clay:Organic_Material            -20.162      4.987   17.000  -4.043 0.000846 ***
+Organic_Material:Field_capacity   12.910      3.316   17.000   3.894 0.001168 ** 
+---
+Signif. codes:  0 ‘***’ 0.001 ‘**’ 0.01 ‘*’ 0.05 ‘.’ 0.1 ‘ ’ 1
+
+Correlation of Fixed Effects:
+            (Intr) CECSOL CRFVOL P:CRFV Cl:O_M
+CECSOL_1km  -0.389                            
+CRFVOL_1km  -0.176  0.353                     
+Pr:CRFVOL_1 -0.191  0.057 -0.117              
+Cly:Orgnc_M -0.360  0.266  0.081 -0.049       
+Orgnc_Mt:F_ -0.255  0.444  0.328 -0.148 -0.367
+# R2 for Mixed Models
+
+  Conditional R2: 0.314
+     Marginal R2: 0.276
+
+
+## Visualize
+
+[Source](https://www.azandisresearch.com/2022/12/31/visualize-mixed-effect-regressions-in-r-with-ggplot2/)
+
+https://stackoverflow.com/questions/71369421/which-r-package-can-i-use-to-visualize-mixed-effect-model-coefficient
+
+```{r dpi = 300}
+#TODO make publishable
+
+# install.packages('sjPlot')
+library(sjPlot)
+gModelCoef_HB <-
+  plot_model(best_model_reml_HB, 
+           # type = "est",       # show fixed effects
+           # sort.est = NULL, 
+           order.terms = c(3,4,2,5,1),
+           colors = wes_palettes$Rushmore1[c(4,5)],
+           show.values = TRUE, # show estimate values
+           show.p = TRUE,      # show p-values or significance stars
+           value.offset = 0.2,
+           value.size = 3,
+           # dot.size = 4,
+           # line.size = 1.5
+           ) +
+  theme_bw() +
+  ggtitle('H.bulbosum') 
+  # theme(axis.text.y = element_text(size = 10))
+
+gModelCoef_HS <-
+  plot_model(best_model_reml_HS, 
+           # type = "est",       # show fixed effects
+           # sort.est = NULL, 
+           order.terms = c(6,1,2,3,5,4),
+           colors = wes_palettes$Rushmore1[c(4,5)],
+           show.values = TRUE, # show estimate values
+           show.p = TRUE,      # show p-values or significance stars
+           value.offset = 0.2,
+           value.size = 3, 
+           # dot.size = 4,
+           # line.size = 1.5
+           ) +
+  theme_bw() +
+  ggtitle('H.spontaneum') 
+  # theme(axis.text.y = element_text(size = 10))
+
+# Join
+# ggarrange(gModelCoef_HS,
+          # gModelCoef_HB)
+
+cowplot::plot_grid(gModelCoef_HS,
+                   gModelCoef_HB,rel_widths = c(1, 1.065))
+ggsave(filename = '../results/plots/LMER_model_coefPlot.svg',
+       device = svglite::svglite,
+       width = 8,
+       # height = 8,     # размер
+       # units = "in",              # "in", "cm" или "mm"
+       bg = "transparent"       # прозрачный фон (по желанию))
+)
+```
+
+## JointModel
+
+```{r}
+spon = SponPhenGS_lm
+bulb = BulbPhenGS_lm
+spon$Species = 0 #'H.Spontaneum'
+bulb$Species = 1 #'H.Bulbosum'
+# Scale GS
+spon$GS_Mean_Mbp = spon$GS_Mean_Mbp %>% scale
+bulb$GS_Mean_Mbp = bulb$GS_Mean_Mbp %>% scale
+if(!all(colnames(spon) == colnames(bulb))){stop('Not equal columns')}
+
+joint =  
+  rbind(spon, bulb)
+
+joint_f <-
+  joint %>% 
+    dplyr::select(GS_Mean_Mbp, site, Species, !!filtered_predictors ) %>%
+    dplyr::mutate(Species = Species %>% as.factor)
+
+# Scale predictors and response
+joint_f[,c('GS_Mean_Mbp', filtered_predictors)] = scale(joint_f[,c('GS_Mean_Mbp', filtered_predictors)])
+
+# Fit
+formula_full <- as.formula(paste("GS_Mean_Mbp ~",
+                                paste(filtered_predictors, collapse = " + "),
+                                "+ (1|site)"))
+
+print("Full model formula:")
+print(formula_full)
+
+# Fit full mixed-effects model
+model_full <- lmerTest::lmer(formula_full, data = joint_f, REML = T)
+summary(model_full)
+r2(model_full)
+
+check_lmer_model(model_full, joint_f)
+
+# interactions
+
+formula_full <- as.formula(paste("GS_Mean_Mbp ~ (",
+                                paste(filtered_predictors, collapse = " + "),
+                                ")^2 + (1|site)"))
+# Full formula including random effect and all 2-way interactions
+# Run buildmer with full scope
+model <- buildmer(formula_full, data = joint_f)
+best_model = model@model
+
+summary(best_model)
+r2(best_model)
+```
+
+```{r}
+predictors <- setdiff(c(climvars_HSHB, soilvars_HSHB),  c('Elevation', 'longitude', 'latitude'))
+climate_vars <- setdiff(climvars_HSHB,  c('Elevation', 'longitude', 'latitude'))
+soil_vars <- soilvars_HSHB
+
+# Check before built model
+check1 = (BulbPhenGS_lm %>% apply(2, function(x) x %>% is.na %>% any) %>% any) == FALSE
+check2 = BulbPhenGS_lm[,predictors] %>% apply(2, is.numeric) %>% all
+check3 = ( ( BulbPhenGS_lm[,predictors] %>% apply(2, mean) %>% round(1) ) == 0 ) %>% all
+if(check1 & check2 & check3){ print('All checks passed') 
+  } else {stop('Not all checks passed - check it')}
+
+# Convert site to factor
+BulbPhenGS_lm$site <- as.factor(BulbPhenGS_lm$site)
+
+print(paste("Total predictors before filtering:", length(predictors)))
+
+# Calculate correlation matrix for predictors
+# Check for perfect correlations or near-singular matrix
+cor_matrix <- cor(BulbPhenGS_lm[, predictors], use = "complete.obs")
+cor_clusters = simple_cluster_from_which(cor_matrix, threshold = 0.60)
+cor_clusters
+# 
+# # We have March very correlated (0.8)
+# filtered_predictors <- setdiff(predictors, 
+#                       c(setdiff(cor_clusters$cluster_1, 'December'),
+#                         setdiff(cor_clusters$cluster_2, 'Precipitation'),
+#                         setdiff(cor_clusters$cluster_3, 'SNDPPT_1km')
+#                       )
+#                       )
+# 
+# # We have March very correlated (0.7)
+# filtered_predictors <- setdiff(predictors,
+#                       c(setdiff(cor_clusters$cluster_1, 'bio_01'),
+#                         setdiff(cor_clusters$cluster_2, 'bio_12'),
+#                         setdiff(cor_clusters$cluster_2, 'SNDPPT_1km')
+#                       )
+#                       )
+# 
+# We have March very correlated (0.65)
+# filtered_predictors <- setdiff(predictors,
+#                       c(setdiff(cor_clusters$cluster_1, 'bio_01'),
+#                         setdiff(cor_clusters$cluster_2, 'bio_03'),
+#                         setdiff(cor_clusters$cluster_3, 'Inorganic_Carbon')
+#                       )
+#                       )
+
+# # We have March very correlated (0.6)
+# filtered_predictors <- setdiff(predictors,
+#                       c(setdiff(cor_clusters$cluster_1, 'Precipitation')
+#                       )
+#                       )
+# Apply correlation filtering
+print(paste("Predictors after correlation filtering:", length(filtered_predictors)))
+print("Remaining predictors:")
+print(filtered_predictors)
+
+# Update climate and soil variable lists
+climate_vars_filtered <- intersect(climate_vars, filtered_predictors)
+soil_vars_filtered <- intersect(soil_vars, filtered_predictors)
+
+# ============================================================================
+# STEP 2: MIXED-EFFECTS MODEL FITTING
+# ============================================================================
+# 
+# # Create formula for full model
+formula_full <- as.formula(paste("GS_Mean_Mbp ~",
+                                paste(filtered_predictors, collapse = " + ")
+                                ,"+ (1|site)"
+                                )
+                           )
+
+print("Full model formula:")
+print(formula_full)
+#
+# Fit full mixed-effects model
+model_full <- lmerTest::lmer(formula_full, data = BulbPhenGS_lm, REML = TRUE)
+summary(model_full)
+r2(model_full)
+
+
+# Calculate VIF for remaining predictors (should be <5 ideally)
+if(length(filtered_predictors) > 1) {
+  vif_values <- vif(model_full,
+                      data = BulbPhenGS_lm)
+  print("VIF values for remaining predictors:")
+  print(vif_values)
+}
+```
+Biological Interpretation:
+Your results suggest clear environmental drivers of genome size variation:
+
+Temperature stress hypothesis: Higher temperatures reduce genome size (bio_01 effect)
+Thermal stability: More stable temperatures favor larger genomes (bio_03 effect)
+Soil chemistry effects: Inorganic soil components favor larger genomes
+Salt stress: Higher conductivity (salinity) reduces genome size
+
+The strong spatial component (edf ≈ 3) suggests additional unmeasured spatial processes beyond your environmental variables.
+For Your Paper:
+
+"Environmental factors significantly predicted genome size variation (R² = 26.8%). Temperature showed the strongest effect (β = -39.84, p < 0.001), with higher temperatures associated with smaller genomes. Thermal stability (bio_03), soil inorganic content, and inorganic carbon showed significant positive effects, while electrical conductivity had a negative effect. A significant spatial component (edf = 2.98, p < 0.001) indicated additional spatial processes beyond measured environmental factors."
+
+Ranking Environmental Importance:
+
+bio_01 (Temperature): Largest absolute effect size
+Inorganic_Carbon: Strong positive effect
+Inorganic: Strong positive effect
+bio_03 (Isothermality): Moderate positive effect
+EC: Moderate negative effect
+
+This is a very strong result for an ecological study - you've identified multiple significant environmental predictors with clear biological interpretation!
+
+
+# Claude
+
+```{r}
+# =============================================================================
+# AUTOMATED ECOLOGICAL MODEL SELECTION PIPELINE
+# Best practices for trait-environment modeling with spatial structure
+# =============================================================================
+
+# Required packages
+required_packages <- c("lme4", "lmerTest", "MuMIn", "car", "corrplot", 
+                      "dplyr", "mgcv", "spatialreg", "spdep", "ape",
+                      "performance", "see", "parameters", "insight",
+                      "glmulti", "leaps", "MASS", "caret", "randomForest")
+
+# Install missing packages
+new_packages <- required_packages[!(required_packages %in% installed.packages()[,"Package"])]
+if(length(new_packages)) install.packages(new_packages)
+
+# Load packages
+lapply(required_packages, function(x) {
+  suppressMessages(library(x, character.only = TRUE))
+})
+
+# =============================================================================
+# MAIN PIPELINE FUNCTION
+# =============================================================================
+
+automated_ecological_modeling <- function(data, 
+                                        response_var = "GS_Mean_Mbp",
+                                        site_var = "site",
+                                        coord_vars = c("longitude", "latitude"),
+                                        exclude_vars = NULL,
+                                        max_predictors = 10,
+                                        vif_threshold = 5,
+                                        correlation_threshold = 0.7,
+                                        cv_folds = 5,
+                                        verbose = TRUE) {
+  
+  if(verbose) cat("🌱 Starting Automated Ecological Model Selection Pipeline\n\n")
+  
+  # Initialize results list
+  results <- list()
+  
+  # =============================================================================
+  # STEP 1: DATA PREPARATION AND EXPLORATION
+  # =============================================================================
+  if(verbose) cat("📊 Step 1: Data preparation and exploration\n")
+  
+  # Remove excluded variables and prepare data
+  exclude_cols <- c(exclude_vars, response_var, site_var, coord_vars)
+  predictor_vars <- names(data)[!names(data) %in% exclude_cols]
+  predictor_vars <- predictor_vars[sapply(data[predictor_vars], is.numeric)]
+  
+  if(verbose) cat(sprintf("   • Found %d potential predictors\n", length(predictor_vars)))
+  
+  # Remove variables with too many missing values (>20%)
+  missing_prop <- sapply(data[predictor_vars], function(x) sum(is.na(x))/length(x))
+  valid_vars <- predictor_vars[missing_prop <= 0.2]
+  removed_missing <- setdiff(predictor_vars, valid_vars)
+  
+  if(length(removed_missing) > 0) {
+    if(verbose) cat(sprintf("   • Removed %d variables with >20%% missing data\n", length(removed_missing)))
+  }
+  
+  # Remove near-zero variance predictors
+  nzv <- nearZeroVar(data[valid_vars])
+  if(length(nzv) > 0) {
+    valid_vars <- valid_vars[-nzv]
+    if(verbose) cat(sprintf("   • Removed %d near-zero variance predictors\n", length(nzv)))
+  }
+  
+  # Create complete dataset
+  complete_data <- data[complete.cases(data[c(response_var, valid_vars, site_var, coord_vars)]), ]
+  if(verbose) cat(sprintf("   • Complete cases: %d observations\n", nrow(complete_data)))
+  
+  results$data_summary <- list(
+    original_vars = length(predictor_vars),
+    final_vars = length(valid_vars),
+    complete_cases = nrow(complete_data),
+    removed_missing = removed_missing,
+    final_predictors = valid_vars
+  )
+  
+  # =============================================================================
+  # STEP 2: CORRELATION ANALYSIS AND MULTICOLLINEARITY
+  # =============================================================================
+  if(verbose) cat("\n🔗 Step 2: Correlation analysis and multicollinearity check\n")
+  
+  # Correlation matrix
+  cor_matrix <- cor(complete_data[valid_vars], use = "complete.obs")
+  
+  # Find highly correlated pairs
+  high_cor_pairs <- which(abs(cor_matrix) > correlation_threshold & cor_matrix != 1, arr.ind = TRUE)
+  high_cor_pairs <- high_cor_pairs[high_cor_pairs[,1] < high_cor_pairs[,2], , drop = FALSE]
+  
+  # Remove highly correlated predictors (keep the one most correlated with response)
+  response_cor <- abs(cor(complete_data[valid_vars], complete_data[[response_var]], use = "complete.obs"))
+  
+  to_remove <- c()
+  for(i in seq_len(nrow(high_cor_pairs))) {
+    var1 <- rownames(cor_matrix)[high_cor_pairs[i,1]]
+    var2 <- rownames(cor_matrix)[high_cor_pairs[i,2]]
+    
+    # Keep variable more correlated with response
+    if(response_cor[var1,] > response_cor[var2,]) {
+      to_remove <- c(to_remove, var2)
+    } else {
+      to_remove <- c(to_remove, var1)
+    }
+  }
+  
+  final_vars <- setdiff(valid_vars, unique(to_remove))
+  
+  if(verbose) cat(sprintf("   • Removed %d highly correlated variables\n", length(unique(to_remove))))
+  if(verbose) cat(sprintf("   • Remaining predictors: %d\n", length(final_vars)))
+  
+  results$correlation_analysis <- list(
+    removed_correlated = unique(to_remove),
+    final_predictors = final_vars,
+    high_cor_pairs = high_cor_pairs
+  )
+  
+  # =============================================================================
+  # STEP 3: SPATIAL STRUCTURE ANALYSIS
+  # =============================================================================
+  if(verbose) cat("\n🗺️ Step 3: Spatial structure analysis\n")
+  
+  # Create spatial weights matrix
+  coords <- as.matrix(complete_data[coord_vars])
+  
+  tryCatch({
+    # K-nearest neighbors approach (k=4 is standard)
+    knn_nb <- knn2nb(knearneigh(coords, k = min(4, nrow(coords)-1)))
+    spatial_weights <- nb2listw(knn_nb, style = "W", zero.policy = TRUE)
+    
+    # Test for spatial autocorrelation in response variable
+    moran_test <- moran.test(complete_data[[response_var]], spatial_weights, zero.policy = TRUE)
+    spatial_autocorr <- moran_test$estimate[1]
+    spatial_pvalue <- moran_test$p.value
+    
+    if(verbose) cat(sprintf("   • Moran's I: %.3f (p = %.4f)\n", spatial_autocorr, spatial_pvalue))
+    
+    results$spatial_analysis <- list(
+      morans_i = spatial_autocorr,
+      p_value = spatial_pvalue,
+      significant_autocorr = spatial_pvalue < 0.05,
+      spatial_weights = spatial_weights
+    )
+    
+  }, error = function(e) {
+    if(verbose) cat("   • Could not create spatial weights matrix\n")
+    results$spatial_analysis <- list(significant_autocorr = FALSE)
+  })
+  
+  # =============================================================================
+  # STEP 4: MODEL SELECTION AND COMPARISON
+  # =============================================================================
+  if(verbose) cat("\n🎯 Step 4: Model selection and comparison\n")
+  
+  models <- list()
+  
+  # Limit predictors if too many
+  if(length(final_vars) > max_predictors) {
+    # Use univariate screening
+    univariate_pvals <- sapply(final_vars, function(var) {
+      formula_str <- paste(response_var, "~", var, "+ (1|", site_var, ")")
+      temp_model <- lmer(as.formula(formula_str), data = complete_data)
+      summary(temp_model)$coefficients[2, "Pr(>|t|)"]
+    })
+    
+    final_vars <- names(sort(univariate_pvals))[1:max_predictors]
+    if(verbose) cat(sprintf("   • Selected top %d predictors based on univariate tests\n", max_predictors))
+  }
+  
+  # Model 1: Linear Mixed Model (Gold standard for ecological data)
+  if(verbose) cat("   • Fitting Linear Mixed Model (LMM)\n")
+  formula_lmm <- as.formula(paste(response_var, "~", paste(final_vars, collapse = " + "), "+ (1|", site_var, ")"))
+  
+  tryCatch({
+    model_lmm <- lmer(formula_lmm, data = complete_data, REML = FALSE)
+    models$lmm <- model_lmm
+    
+    # Check VIF for LMM
+    vif_values <- car::vif(model_lmm)
+    high_vif <- names(vif_values)[vif_values > vif_threshold]
+    
+    if(length(high_vif) > 0) {
+      if(verbose) cat(sprintf("   • Warning: %d predictors have VIF > %d\n", length(high_vif), vif_threshold))
+    }
+    
+  }, error = function(e) {
+    if(verbose) cat("   • LMM failed to converge\n")
+  })
+  
+  # Model 2: Spatial Autoregressive Model (if spatial autocorrelation detected)
+  if(exists("spatial_weights") && results$spatial_analysis$significant_autocorr) {
+    if(verbose) cat("   • Fitting Spatial Autoregressive Model (SAR)\n")
+    
+    formula_sar <- as.formula(paste(response_var, "~", paste(final_vars, collapse = " + ")))
+    
+    tryCatch({
+      model_sar <- lagsarlm(formula_sar, data = complete_data, listw = spatial_weights)
+      models$sar <- model_sar
+    }, error = function(e) {
+      if(verbose) cat("   • SAR model failed\n")
+    })
+  }
+  
+  # Model 3: GAM with spatial smooth
+  if(verbose) cat("   • Fitting GAM with spatial component\n")
+  formula_gam <- as.formula(paste(response_var, "~", paste(final_vars, collapse = " + "), 
+                                 "+ s(", coord_vars[1], ",", coord_vars[2], ", k = 4)"))
+  
+  tryCatch({
+    model_gam <- gam(formula_gam, data = complete_data)
+    models$gam <- model_gam
+  }, error = function(e) {
+    if(verbose) cat("   • GAM failed\n")
+  })
+  
+  # Model 4: Model averaging using MuMIn (if LMM worked)
+  if("lmm" %in% names(models)) {
+    if(verbose) cat("   • Performing model averaging\n")
+    
+    tryCatch({
+      # All subset models
+      all_models <- dredge(models$lmm, rank = "AIC", trace = FALSE, 
+                          subset = dc(bio_01, bio_03))  # Always include main climate vars
+      
+      # Average top models (delta AIC < 2)
+      top_models <- get.models(all_models, subset = delta < 2)
+      avg_model <- model.avg(top_models)
+      models$averaged <- avg_model
+      
+    }, error = function(e) {
+      if(verbose) cat("   • Model averaging failed\n")
+    })
+  }
+  
+  # =============================================================================
+  # STEP 5: MODEL VALIDATION AND SELECTION
+  # =============================================================================
+  if(verbose) cat("\n✅ Step 5: Model validation and selection\n")
+  
+  model_comparison <- data.frame()
+  
+  for(model_name in names(models)) {
+    model <- models[[model_name]]
+    
+    # Get AIC (handle different model types)
+    aic_val <- tryCatch({
+      if(class(model)[1] == "lmerModLmerTest") AIC(model)
+      else if(class(model)[1] == "sarlm") model$AIC
+      else if(class(model)[1] == "gam") AIC(model)
+      else if(class(model)[1] == "averaging") AIC(model)
+      else NA
+    }, error = function(e) NA)
+    
+    # Get R-squared (approximate for different models)
+    r2_val <- tryCatch({
+      if(class(model)[1] == "lmerModLmerTest") {
+        r2_vals <- r.squaredGLMM(model)
+        r2_vals[2] # Conditional R-squared
+      }
+      else if(class(model)[1] == "gam") summary(model)$r.sq
+      else if(class(model)[1] == "sarlm") {
+        1 - (var(residuals(model)) / var(complete_data[[response_var]]))
+      }
+      else NA
+    }, error = function(e) NA)
+    
+    model_comparison <- rbind(model_comparison, 
+                            data.frame(Model = model_name, 
+                                     AIC = aic_val, 
+                                     R_squared = r2_val))
+  }
+  
+  # Select best model
+  if(nrow(model_comparison) > 0) {
+    model_comparison$Delta_AIC <- model_comparison$AIC - min(model_comparison$AIC, na.rm = TRUE)
+    best_model_name <- model_comparison$Model[which.min(model_comparison$AIC)]
+    best_model <- models[[best_model_name]]
+    
+    if(verbose) cat(sprintf("   • Best model: %s (AIC = %.1f)\n", best_model_name, min(model_comparison$AIC, na.rm = TRUE)))
+  }
+  
+  # =============================================================================
+  # STEP 6: EXTRACT RESULTS AND IMPORTANCE
+  # =============================================================================
+  if(verbose) cat("\n📋 Step 6: Results extraction\n")
+  
+  # Extract coefficients and importance from best model
+  if(exists("best_model")) {
+    
+    # Get coefficients (handle different model types)
+    coefficients <- tryCatch({
+      if(class(best_model)[1] == "lmerModLmerTest") {
+        coef_summary <- summary(best_model)$coefficients
+        data.frame(
+          Variable = rownames(coef_summary)[-1], # Exclude intercept
+          Estimate = coef_summary[-1, "Estimate"],
+          Std_Error = coef_summary[-1, "Std. Error"],
+          P_value = coef_summary[-1, "Pr(>|t|)"],
+          Significance = ifelse(coef_summary[-1, "Pr(>|t|)"] < 0.001, "***",
+                               ifelse(coef_summary[-1, "Pr(>|t|)"] < 0.01, "**",
+                                     ifelse(coef_summary[-1, "Pr(>|t|)"] < 0.05, "*", "")))
+        )
+      } else if(class(best_model)[1] == "sarlm") {
+        coef_summary <- summary(best_model)$Coef
+        data.frame(
+          Variable = rownames(coef_summary)[-1], # Exclude intercept
+          Estimate = coef_summary[-1, "Estimate"],
+          Std_Error = coef_summary[-1, "Std. Error"],
+          P_value = coef_summary[-1, "Pr(>|z|)"],
+          Significance = ifelse(coef_summary[-1, "Pr(>|z|)"] < 0.001, "***",
+                               ifelse(coef_summary[-1, "Pr(>|z|)"] < 0.01, "**",
+                                     ifelse(coef_summary[-1, "Pr(>|z|)"] < 0.05, "*", "")))
+        )
+      } else if(class(best_model)[1] == "gam") {
+        coef_summary <- summary(best_model)$p.table
+        if(nrow(coef_summary) > 1) {
+          data.frame(
+            Variable = rownames(coef_summary)[-1], # Exclude intercept
+            Estimate = coef_summary[-1, "Estimate"],
+            Std_Error = coef_summary[-1, "Std. Error"],
+            P_value = coef_summary[-1, "Pr(>|t|)"],
+            Significance = ifelse(coef_summary[-1, "Pr(>|t|)"] < 0.001, "***",
+                                 ifelse(coef_summary[-1, "Pr(>|t|)"] < 0.01, "**",
+                                       ifelse(coef_summary[-1, "Pr(>|t|)"] < 0.05, "*", "")))
+          )
+        } else {
+          data.frame(Variable = character(0), Estimate = numeric(0), 
+                    Std_Error = numeric(0), P_value = numeric(0), Significance = character(0))
+        }
+      } else {
+        data.frame(Variable = character(0), Estimate = numeric(0), 
+                  Std_Error = numeric(0), P_value = numeric(0), Significance = character(0))
+      }
+    }, error = function(e) {
+      data.frame(Variable = character(0), Estimate = numeric(0), 
+                Std_Error = numeric(0), P_value = numeric(0), Significance = character(0))
+    })
+    
+    # Sort by p-value and absolute effect size
+    if(nrow(coefficients) > 0) {
+      coefficients$Abs_Estimate <- abs(coefficients$Estimate)
+      coefficients <- coefficients[order(coefficients$P_value, -coefficients$Abs_Estimate), ]
+      rownames(coefficients) <- NULL
+    }
+  }
+  
+  # =============================================================================
+  # COMPILE FINAL RESULTS
+  # =============================================================================
+  results$final_results <- list(
+    best_model = if(exists("best_model")) best_model else NULL,
+    best_model_name = if(exists("best_model_name")) best_model_name else NULL,
+    model_comparison = model_comparison,
+    coefficients = if(exists("coefficients")) coefficients else NULL,
+    final_predictors = final_vars,
+    sample_size = nrow(complete_data)
+  )
+  
+  results$all_models <- models
+  
+  if(verbose) cat(sprintf("\n🎉 Pipeline completed! Best model: %s\n", 
+                         if(exists("best_model_name")) best_model_name else "None"))
+  
+  return(results)
+}
+
+# =============================================================================
+# VISUALIZATION AND REPORTING FUNCTIONS
+# =============================================================================
+
+# Function to create summary report
+create_model_report <- function(results, dataset_name = "Dataset") {
+  
+  cat("=" * 80, "\n")
+  cat(sprintf("AUTOMATED ECOLOGICAL MODELING REPORT - %s\n", dataset_name))
+  cat("=" * 80, "\n\n")
+  
+  # Data summary
+  cat("📊 DATA SUMMARY:\n")
+  cat(sprintf("   • Original predictors: %d\n", results$data_summary$original_vars))
+  cat(sprintf("   • Final predictors: %d\n", results$data_summary$final_vars))
+  cat(sprintf("   • Complete observations: %d\n", results$data_summary$complete_cases))
+  
+  # Spatial analysis
+  if(!is.null(results$spatial_analysis$morans_i)) {
+    cat(sprintf("\n🗺️ SPATIAL ANALYSIS:\n"))
+    cat(sprintf("   • Moran's I: %.3f (p = %.4f)\n", 
+               results$spatial_analysis$morans_i, results$spatial_analysis$p_value))
+    cat(sprintf("   • Spatial autocorrelation: %s\n", 
+               ifelse(results$spatial_analysis$significant_autocorr, "Significant", "Not significant")))
+  }
+  
+  # Model comparison
+  cat("\n🎯 MODEL COMPARISON:\n")
+  if(!is.null(results$final_results$model_comparison)) {
+    print(results$final_results$model_comparison)
+  }
+  
+  # Best model results
+  if(!is.null(results$final_results$coefficients)) {
+    cat(sprintf("\n✅ BEST MODEL RESULTS (%s):\n", results$final_results$best_model_name))
+    print(results$final_results$coefficients)
+    
+    # Significant predictors
+    sig_vars <- results$final_results$coefficients[results$final_results$coefficients$P_value < 0.05, ]
+    if(nrow(sig_vars) > 0) {
+      cat(sprintf("\n🌟 SIGNIFICANT PREDICTORS (%d):\n", nrow(sig_vars)))
+      for(i in 1:nrow(sig_vars)) {
+        cat(sprintf("   %d. %s (β = %.3f, p = %.4f) %s\n", 
+                   i, sig_vars$Variable[i], sig_vars$Estimate[i], 
+                   sig_vars$P_value[i], sig_vars$Significance[i]))
+      }
+    } else {
+      cat("\n❌ NO SIGNIFICANT PREDICTORS FOUND\n")
+    }
+  }
+  
+  cat("\n" * 2)
+}
+
+# =============================================================================
+# USAGE EXAMPLE
+# =============================================================================
+
+# To use this pipeline:
+# 
+# # Run the pipeline
+# results <- automated_ecological_modeling(
+#   data = your_data,
+#   response_var = "GS_Mean_Mbp",
+#   site_var = "site",
+#   coord_vars = c("longitude", "latitude"),
+#   exclude_vars = c("sample_id", "other_non_predictors"),
+#   max_predictors = 10,
+#   vif_threshold = 5,
+#   correlation_threshold = 0.7,
+#   verbose = TRUE
+# )
+# 
+# # Generate report
+# create_model_report(results, "My Dataset")
+# 
+# # Access best model
+# best_model <- results$final_results$best_model
+# 
+# # Get model summary
+# summary(best_model)
+# 
+# # Plot results (for different model types)
+# if(class(best_model)[1] == "gam") plot(best_model)
+# if(class(best_model)[1] == "lmerModLmerTest") plot(best_model)
+```
+
+### VariancePartitioning
+
+```{r}
+# ============================================================================
+# STEP 3: VARIANCE PARTITIONING
+# ============================================================================
+
+# Function for hierarchical variance partitioning
+variance_partitioning <- function(data, response, climate_vars, soil_vars, site_var) {
+  
+  # Model with only random effect (baseline)
+  m0 <- lmer(as.formula(paste(response, "~ 1 + (1|", site_var, ")")), 
+             data = data, REML = TRUE)
+  
+  # Model with climate variables only
+  if(length(climate_vars) > 0) {
+    m_climate <- lmer(as.formula(paste(response, "~", 
+                                     paste(climate_vars, collapse = " + "), 
+                                     "+ (1|", site_var, ")")), 
+                     data = data, REML = TRUE)
+  } else {
+    m_climate <- m0
+  }
+  
+  # Model with soil variables only
+  if(length(soil_vars) > 0) {
+    m_soil <- lmer(as.formula(paste(response, "~", 
+                                  paste(soil_vars, collapse = " + "), 
+                                  "+ (1|", site_var, ")")), 
+                  data = data, REML = TRUE)
+  } else {
+    m_soil <- m0
+  }
+  
+  # Full model
+  all_vars <- c(climate_vars, soil_vars)
+  if(length(all_vars) > 0) {
+    m_full <- lmer(as.formula(paste(response, "~", 
+                                  paste(all_vars, collapse = " + "), 
+                                  "+ (1|", site_var, ")")), 
+                  data = data, REML = TRUE)
+  } else {
+    m_full <- m0
+  }
+  
+  # Extract R-squared values
+  r2_null <- r2(m0)
+  r2_climate <- r2(m_climate)
+  r2_soil <- r2(m_soil)
+  r2_full <- r2(m_full)
+  
+  # Calculate variance components
+  results <- data.frame(
+    Component = c("Climate_only", "Soil_only", "Climate+Soil", "Site_effect", "Total_explained"),
+    Marginal_R2 = c(r2_climate$R2_marginal, 
+                    r2_soil$R2_marginal, 
+                    r2_full$R2_marginal,
+                    r2_full$R2_conditional - r2_full$R2_marginal,
+                    r2_full$R2_conditional),
+    Conditional_R2 = c(r2_climate$R2_conditional,
+                      r2_soil$R2_conditional,
+                      r2_full$R2_conditional,
+                      r2_full$R2_conditional - r2_full$R2_marginal,
+                      r2_full$R2_conditional)
+  )
+  
+  return(list(results = results, models = list(null = m0, climate = m_climate, 
+                                              soil = m_soil, full = m_full)))
+}
+
+# Perform variance partitioning
+vp_results <- variance_partitioning(SponPhenGS_lm, "GS_Mean_Mbp", 
+                                   climate_vars_filtered, 
+                                   soil_vars_filtered, "site")
+
+print("Variance Partitioning Results:")
+print(vp_results$results)
+
+# ============================================================================
+# STEP 4: MODEL SELECTION AND AVERAGING
+# ============================================================================
+
+# Generate all possible model combinations
+generate_model_combinations <- function(predictors, max_vars = NULL) {
+  if(is.null(max_vars)) max_vars <- length(predictors)
+  
+  combinations <- list()
+  for(i in 1:min(max_vars, length(predictors))) {
+    combs <- combn(predictors, i, simplify = FALSE)
+    combinations <- c(combinations, combs)
+  }
+  return(combinations)
+}
+
+# Generate candidate models (limit to reasonable number)
+max_predictors <- min(5, length(filtered_predictors))  # Limit for computational efficiency
+model_combinations <- generate_model_combinations(filtered_predictors, max_predictors)
+
+print(paste("Number of candidate models:", length(model_combinations) + 1))
+
+# Fit all candidate models
+candidate_models <- list()
+candidate_models[["null"]] <- lmer(GS_Mean_Mbp ~ 1 + (1|site), data = SponPhenGS_lm, REML = FALSE)
+
+for(i in 1:length(model_combinations)) {
+  formula_i <- as.formula(paste("GS_Mean_Mbp ~", 
+                               paste(model_combinations[[i]], collapse = " + "), 
+                               "+ (1|site)"))
+  
+  model_name <- paste("model", i, sep = "_")
+  try({
+    candidate_models[[model_name]] <- lmer(formula_i, data = SponPhenGS_lm, REML = FALSE)
+  }, silent = TRUE)
+}
+
+# Remove failed models
+candidate_models <- candidate_models[!sapply(candidate_models, is.null)]
+
+print(paste("Successfully fitted models:", length(candidate_models)))
+
+# Model selection using AICc
+model_selection <- model.sel(candidate_models)
+print("Model Selection Results (top 10):")
+print(head(model_selection, 10))
+
+# Calculate model weights
+top_models <- get.models(model_selection, subset = delta < 7)  # Models within 7 AICc units
+averaged_model <- model.avg(top_models)
+
+print("Model Averaging Results:")
+summary(averaged_model)
+
+# ============================================================================
+# STEP 5: VARIABLE IMPORTANCE RANKING
+# ============================================================================
+
+# Extract variable importance from model averaging
+importance_full <- sw(averaged_model)
+importance_subset <- sw(averaged_model, subset = TRUE)  # Only for models where variable appears
+
+# Create importance data frame
+var_importance <- data.frame(
+  Variable = names(importance_full),
+  Importance_Full = as.numeric(importance_full),
+  Importance_Subset = as.numeric(importance_subset),
+  Variable_Type = ifelse(names(importance_full) %in% climate_vars_filtered, 
+                        "Climate", "Soil")
+)
+
+# Sort by importance
+var_importance <- var_importance[order(var_importance$Importance_Full, decreasing = TRUE), ]
+
+print("Variable Importance Ranking:")
+print(var_importance)
+
+# ============================================================================
+# STEP 6: VISUALIZATION
+# ============================================================================
+
+# Plot 1: Variance partitioning
+vp_plot_data <- vp_results$results[1:4, ]  # Exclude total
+vp_plot_data$Component <- factor(vp_plot_data$Component, 
+                                levels = vp_plot_data$Component[order(vp_plot_data$Marginal_R2)])
+
+p1 <- ggplot(vp_plot_data, aes(x = Component, y = Marginal_R2)) +
+  geom_col(fill = "steelblue", alpha = 0.7) +
+  geom_text(aes(label = paste0(round(Marginal_R2 * 100, 1), "%")), 
+            hjust = -0.1) +
+  coord_flip() +
+  labs(title = "Variance Partitioning", 
+       x = "Component", 
+       y = "Proportion of Variance Explained (R²)") +
+  theme_minimal()
+
+print(p1)
+
+# Plot 2: Variable importance
+p2 <- ggplot(var_importance, aes(x = reorder(Variable, Importance_Full), 
+                                y = Importance_Full, fill = Variable_Type)) +
+  geom_col(alpha = 0.7) +
+  geom_text(aes(label = round(Importance_Full, 3)), hjust = -0.1, size = 3) +
+  coord_flip() +
+  labs(title = "Variable Importance from Model Averaging", 
+       x = "Predictor Variables", 
+       y = "Importance Score",
+       fill = "Variable Type") +
+  theme_minimal() +
+  scale_fill_manual(values = c("Climate" = "lightblue", "Soil" = "lightgreen"))
+
+print(p2)
+
+# ============================================================================
+# STEP 7: FINAL SUMMARY
+# ============================================================================
+
+# Create summary report
+cat("\n" + rep("=", 60) + "\n")
+cat("FINAL ANALYSIS SUMMARY\n")
+cat(rep("=", 60) + "\n")
+
+cat("\n1. DATA OVERVIEW:\n")
+cat(paste("- Total observations:", nrow(data), "\n"))
+cat(paste("- Number of sites:", length(unique(data$site)), "\n"))
+cat(paste("- Original predictors:", length(predictors), "\n"))
+cat(paste("- After correlation filtering:", length(filtered_predictors), "\n"))
+
+cat("\n2. VARIANCE EXPLAINED:\n")
+for(i in 1:nrow(vp_results$results)) {
+  cat(paste("-", vp_results$results$Component[i], ":", 
+           round(vp_results$results$Marginal_R2[i] * 100, 1), "%\n"))
+}
+
+cat("\n3. TOP 3 MOST IMPORTANT VARIABLES:\n")
+for(i in 1:min(3, nrow(var_importance))) {
+  cat(paste(i, ".", var_importance$Variable[i], 
+           "(", var_importance$Variable_Type[i], "):", 
+           round(var_importance$Importance_Full[i], 3), "\n"))
+}
+
+cat("\n4. MODEL PERFORMANCE:\n")
+best_model_r2 <- r2(get.models(model_selection, 1)[[1]])
+cat(paste("- Best model Marginal R² (fixed effects):", 
+         round(best_model_r2$R2_marginal * 100, 1), "%\n"))
+cat(paste("- Best model Conditional R² (fixed + random):", 
+         round(best_model_r2$R2_conditional * 100, 1), "%\n"))
+
+cat(rep("=", 60) + "\n")
+
+vp_results
+```
+
+
+# Check relationship with GS
+
+## Spon
+
+```{r fig.width = 15, fig.height = 15, message = F}
+                                                # Spontaneum
+# Clust predictors to remove redundancy
+# install.packages('ClustOfVar')
+library(ClustOfVar)
+clust <- ClustOfVar::hclustvar(SponPhenGS_lm %>% dplyr::select(-metavars, -targetname) %>% as.data.table)
+plot(clust)
+# Get clusters
+cut <- ClustOfVar::cutreevar(clust, k = 13)
+represent_predictors = cut$var %>% sapply(function(x) x %>% as.data.table(T) %>% .$rn %>% first) %>% unname
+GGally::ggpairs(SponPhenGS_lm[c(targetname, represent_predictors)] %>% as.data.table)
+```
+
+Very poor correlations with GS and high in population variation of GS
+
+## Bulb
+
+```{r fig.width = 15, fig.height = 15, message = F}
+                                                # Bulbosum
+# Clust predictors to remove redundancy
+clust <- ClustOfVar::hclustvar(BulbPhenGS_lm %>% dplyr::select(-metavars, -targetname) %>% as.data.table)
+plot(clust)
+# Get clusters
+cut <- ClustOfVar::cutreevar(clust, k = 15)
+represent_predictors = cut$var %>% sapply(function(x) x %>% as.data.table(T) %>% .$rn %>% first) %>% unname
+GGally::ggpairs(BulbPhenGS_lm[c(targetname, represent_predictors)] %>% as.data.table)
+```
+
+# RandomForest
+
+Build RF model for arrange predictors by importance
+
+```{r fig.height=6}
+# Random Forest Pipeline for Feature Selection in R
+# Load required libraries
+# install.packages("randomForest")
+library(randomForest)
+library(caret)
+library(dplyr)
+
+set.seed(123)  # For reproducibility
+
+# FIT RANDOM FOREST MODEL
+# For regression
+rf_model <- 
+  randomForest(
+    GS_Mean_Mbp ~ .,                    # Formula: y as function of all other variables
+    data = SponPhenGS_lm,
+    ntree = 1000,             # Number of trees
+    mtry = sqrt(ncol(SponPhenGS_lm)-1), # Number of variables to try at each split
+    importance = TRUE,       # Calculate variable importance
+    na.action = na.omit
+)
+
+# EXTRACT VARIABLE IMPORTANCE
+# Get importance scores
+importance_scores <- importance(rf_model)
+
+# Create a dataframe for easier handling
+var_importance <- 
+  data.frame(
+    Variable = rownames(importance_scores),
+    Importance = importance_scores[, 1]  # For regression: %IncMSE
+  ) %>%
+  dplyr::arrange(desc(Importance))
+
+var_importance
+
+# VISUALIZE IMPORTANCE
+ggplot(var_importance, aes(x = reorder(Variable, Importance), y = Importance)) +
+  geom_col() +
+  coord_flip() +
+  labs(title = "Variable Importance",
+       x = "Variables",
+       y = "Importance Score (%IncMSE)") +
+  theme_bw()
+
+```
+
+
+# Add Phenotype predictors
+
+## Keep for future
+
+```{r}
+Nskip = length(metavars) + 1 # genotype
+####################
+                                            # Spontaneum
+# Prepare data:
+SponPhenGS_phen = SponPhenGS_R[c('Genotype', metavars, phenvars_HS)]
+## 1. Remove constant columns (excluding character columns)
+SponPhenGS_phen <- SponPhenGS_phen[, sapply(SponPhenGS_phen, function(x) {
+  if (is.character(x)) {
+    TRUE  # Keep all character columns
+  } else {
+    var(x, na.rm = TRUE) > 0  # Remove constant numeric columns
+  }
+})]
+# 2. Log-transform skewed variables
+vars_to_log <- SponPhenGS_phen[-c(1:Nskip)] %>% .[,sapply(., function(x) max(x)/min(x) > 10)] %>% colnames
+SponPhenGS_phen %<>%
+    mutate(across(all_of(vars_to_log), ~ log1p(.)))
+# 3. Scale numeric predictors
+vars_to_scale <- setdiff(names(SponPhenGS_phen), c(targetname, metavars, 'Genotype') )
+SponPhenGS_phen %<>%
+    mutate(across(all_of(vars_to_scale), scale))
+# 4. Loon is there any na (Processed them before) 
+if(!((SponPhenGS_phen %>% nrow) == (SponPhenGS_phen %>% na.omit %>% nrow))) { stop('There is NA in dataset')}
+
+# Join with env 
+SponPhenGS_env_phen_lm <- 
+  cbind(SponPhenGS_lm, SponPhenGS_phen[-c(1:Nskip)])
+# 5. Drop multicolinear
+predictors_env_phen_noCor_HS <- 
+  remove_multicollinear(SponPhenGS_env_phen_lm %>% dplyr::select(-metavars), 
+                        'GS_Mean_Mbp', threshold = 5)
+
+                                              # Bulbosum
+# Prepare data:
+BulbPhenGS_phen = BulbPhenGS_R[c(metavars, phenvars_HB)]
+# 0. replace na with mean
+BulbPhenGS_phen %>% apply(2, function(x) x %>% is.na %>% sum)
+# col_to_replace_na <- BulbPhenGS_lm[apply(BulbPhenGS_lm, 2, function(x) x %>% is.na %>% any)] %>% names
+# BulbPhenGS_lm %<>% na_to_mean(col_to_replace_na)
+
+## 1. Remove constant columns
+BulbPhenGS_phen <- BulbPhenGS_phen[, sapply(BulbPhenGS_phen, function(x) var(x, na.rm = TRUE) > 0)]
+# 2. Log-transform skewed variables
+vars_to_log <- BulbPhenGS_phen[-c(1:Nskip)] %>% .[,sapply(., function(x) max(x)/min(x) > 10)] %>% colnames
+BulbPhenGS_phen %<>%
+    mutate(across(all_of(vars_to_log), ~ log1p(.)))
+# 3. Scale numeric predictors
+vars_to_scale <- setdiff(names(BulbPhenGS_phen), c(metavars, targetname) )
+BulbPhenGS_phen %<>%
+    mutate(across(all_of(vars_to_scale), scale))
+
+# Join with env
+BulbPhenGS_env_phen_lm <- 
+  cbind(BulbPhenGS_lm, BulbPhenGS_phen[-c(1:Nskip)])
+
+# 5. Drop multicolinear
+predictors_env_phen_noCor_HB <- 
+  remove_multicollinear(BulbPhenGS_env_phen_lm %>% dplyr::select(-metavars), 
+                        'GS_Mean_Mbp', threshold = 5)
+
+# Make formula for lm
+(f_envphen_HS <- as.formula(paste('GS_Mean_Mbp ~ ', paste(predictors_env_phen_noCor_HS, collapse='+'))))
+(f_envphen_HB <- as.formula(paste('GS_Mean_Mbp ~ ',paste(predictors_env_phen_noCor_HB, collapse='+'))))
+```
+
+# Stepwise Linear Models
+
+## Spontaneum
+
+full_sp = lm(GS_Mean_Mbp ~ Precipitation + CRFVOL_1km + pH
+             , data = SponPhenGS)
+
+```{r}
+# Here we scale latitude and longitude in the same way as other predictors
+# SponPhenGS_lm %<>%
+#   dplyr::mutate(longitude = longitude %>% scale,
+#                 latitude = latitude %>% scale)
+
+### => It's not influence on the model results
+f_envphen_HS
+```
+
+MAIN PROBLEM: autocorrelation for HS
+
+```{r StepWise}
+library('gtsummary')
+
+# GS_Mean_Mbp ~ December + CECSOL_1km + CRFVOL_1km + pH
+# December better than Precipitation, but Precipitation make more sense
+# full_sp = lm(GS_Mean_Mbp ~ Precipitation + CRFVOL_1km + pH
+#              , data = SponPhenGS)
+
+# full_sp = lm(GS_Mean_Mbp ~ December + bio_07 + bio_15 + 
+#     Carbon_Total + InvSimpson  + Carbon_Organic + latitude + longitude, 
+#     data = SponPhenGS_lm)
+full_sp = lm(f_envphen_HS,
+             data = SponPhenGS_env_phen_lm)
+
+# REMOVED: Organic_by_weight, bio_03, Sand, PHIHOX_1km
+null_sp =lm(GS_Mean_Mbp ~ 1, data = SponPhenGS_env_phen_lm)
+
+backward_sp = step(full_sp, trace = 0)
+forward_sp = step(null_sp, direction = 'forward', scope=formula(full_sp), trace = 0)
+c('full_R2', summary(full_sp)$adj.r.squared)
+c('back_R2', summary(backward_sp)$adj.r.squared)
+c('forward_R2', summary(forward_sp)$adj.r.squared)
+
+print('**full_sp** is the best model')
+bestLM_sp = backward_sp
+summary(full_sp)
+vif(full_sp)
+
+```
+Full model explains 10,8% of variance with significant predictors: **December**, bio_15, bio_07, PHIHOX_1km, **Carbon_Total**, **InvSimpson**, Carbon_Organic
+
+With removing bio_3, PHINOX and Organic - 10.3, but all predictors significant
+
+With latitude and longitude  - 14.5%
+
+With phenotype traits - 21.5% (no lat,long) - GS_Mean_Mbp ~ December + bio_03 + bio_04 + bio_15 + 
+    PHIHOX_1km + Carbon_Total + InvSimpson + Sand + Carbon_Organic + 
+    Z10_GDD + Spike_Length + harvest_index + Tiller_Length + 
+    Z5_GDD + spike_density + Tiller_Number + Grain_weight + Biomass + 
+    Flag_Leaf_Length + number_of_grains
+
+22.9% (with lat, long) - GS_Mean_Mbp ~ December + bio_03 + bio_04 + bio_15 + 
+    PHIHOX_1km + Carbon_Total + InvSimpson + Sand + Carbon_Organic + 
+    Z10_GDD + Spike_Length + harvest_index + Tiller_Length + 
+    Z5_GDD + spike_density + Tiller_Number + Grain_weight + Biomass + 
+    Flag_Leaf_Length + number_of_grains + latitude + longitude
+
+## Bulbosum
+
+```{r StepWise}
+# GS_Mean_bp ~ Precipitation + CECSOL_1km + CRFVOL_1km + pH
+# GS_Mean_Mbp ~ Precipitation + CECSOL_1km + CRFVOL_1km + SNDPPT_1km
+
+# full_bb = lm(f_HB,
+             # ,data = BulbPhenGS_env_phen_lm)
+# full_bb = lm(GS_Mean_Mbp ~ December + bio_02 + bio_04 + bio_15 + bio_16 +
+    # PHIHOX_1km + Field_capacity + Carbon_Total + longitude + latitude,
+             # ,data = BulbPhenGS_env_phen_lm)
+full_bb = lm(f_envphen_HB
+             ,data = BulbPhenGS_env_phen_lm)
+null_bb =lm(GS_Mean_Mbp ~ 1, data = BulbPhenGS_env_phen_lm)
+
+backward_bb = step(full_bb, trace = 0)
+forward_bb = step(null_bb, direction = 'forward', scope=formula(full_bb), trace = 0)
+c('full_R2', summary(full_bb)$adj.r.squared)
+c('back_R2', summary(backward_bb)$adj.r.squared)
+c('forward_R2', summary(forward_bb)$adj.r.squared)
+
+# print('**BACKWARD** is the best model')
+bestLM_bb = backward_bb
+# summary(bestLM_bb)
+# vif(bestLM_bb)
+print("FULL")
+full_bb
+print('BACKWARD')
+backward_bb
+print('FORWARD')
+forward_bb
+```
+only env: 9.1% - GS_Mean_Mbp ~ bio_16 + bio_15 + Field_capacity
+
+env + long + lat - 18.6% -  GS_Mean_Mbp ~ December + bio_04 + bio_15 + bio_16 + 
+    longitude + latitude
+    
+with phenotype - 11.7% - GS_Mean_Mbp ~ bio_13 + bio_15 + Field_capacity + 
+    Biomass + Flag_Leaf_Length + Tiller_Number
+    
+
+## Contribution
+
+```{r fig.width=6, fig.height=6}
+efsize_S = as.data.frame(effectsize(bestLM_sp))[-1,]
+efsize_B = as.data.frame(effectsize(bestLM_bb))[-1,]
+efsize_S$Species = 'H.spontaneum'
+efsize_B$Species = 'H.bulbosum'
+efsize_SB = rbind(efsize_S, efsize_B)
+efsize_SB$Parameter = as.factor(efsize_SB$Parameter)
+# efsize_SB$Parameter = factor(efsize_SB$Parameter, levels = c('Precipitation', 'CRFVOL_1km'))
+asteriks = c('**', '***'
+             , '***', '***'
+             )
+
+gEffSize <-
+    ggplot(efsize_SB, aes(x = Parameter, y = Std_Coefficient, color = Species)) +
+      geom_errorbar(aes(ymin = CI_low, ymax = CI_high, linetype=NULL), width = 0.1, 
+                    position = position_dodge(width=0.3)) +
+      geom_point(size = 4, position = position_dodge(width = 0.3)) +
+      # geom_text(label = asteriks, position = position_dodge(width = 0.3), hjust = 1.5) +
+      plot_theme +
+      scale_color_manual(values = c(color_bb,color_sp)) +
+      theme(axis.text.x = element_text(angle = 65,colour = "black",vjust = 0.5,face = "plain"),
+            # legend.position = 'none'
+            ) +
+      ylab('Estimated Effect')
+
+gEffSize
+
+range(BulbPhenGS$GS_Mean_Mbp)[2] - range(BulbPhenGS$GS_Mean_Mbp)[1]
+```
+
+# Morph x GS correlation
+
+```{r fig.width=5, fig.height=7, message=F}
+# Save info about range of Morph features
+col_to_keep_phen_S <- c('Tiller_Length', 'Tiller_Number', 'Spike_Length', 'Awn_Length', 'Flag_Leaf_Length', 'Biomass', 'Days_to_Flower', 'Grain_weight', 'Spike_Number')
+col_to_keep_phen_B <- c('Biomass', 'Flag_Leaf_Height', 'Flag_Leaf_Length', 'Spike_Length', 'Awn_Length', 'Tiller_Number', 'Days_to_Flower')
+
+stats_phen_spon = do.call('rbind', apply(SponPhenGS[col_to_keep_phen_S], 2, basic_stats))
+stats_phen_bulb = do.call('rbind', apply(BulbPhenGS[col_to_keep_phen_B], 2, basic_stats))
+
+data.frame(Feature = row.names(stats_phen_spon), Range = stats_phen_spon$Max.Min) %>% 
+  write.table(paste0(path_tables, 'Phen_Spon_features_range.tsv'), row.names = F, quote = F, sep = '\t')
+
+data.frame(Feature = row.names(stats_phen_bulb), Range = stats_phen_bulb$Max.Min) %>%
+  write.table(paste0(path_tables, 'Phen_Bulb_features_range.tsv'), row.names = F, quote = F, sep = '\t')
+
+# Correlation:
+                                                   # Spontaneum #
+phencorS = SponPhenGS %>% dplyr::select(col_to_keep_phen_S) %>%
+  apply(2 , function(x) {
+  cortest = corr.test(SponPhenGS$GS_Mean_Mbp, x)
+  corval = round(cortest$r, 2)
+  corPval = format_p(cortest$p, name = NULL)
+  sig = format_p(cortest$p, stars_only = T, name = NULL)
+  c(corval, corPval, sig, 'H.spontaneum')
+}) %>% t() %>% as.data.frame() %>% dplyr::rename_with(~c('CorS', 'p-valueS', 'sigS', 'Species'))
+phencorS$Trait = row.names(phencorS)
+                                                    # Bulbosum #
+phencorB = BulbPhenGS %>% dplyr::select(col_to_keep_phen_B) %>%
+  apply(2 , function(x) {
+  cortest = corr.test(BulbPhenGS$GS_Mean_Mbp, x)
+  corval = round(cortest$r, 2)
+  corPval = format_p(cortest$p, name = NULL)
+  sig = format_p(cortest$p, stars_only = T, name = NULL)
+  c(corval, corPval, sig, 'H.bulbosum')
+}) %>% t() %>% as.data.frame() %>% dplyr::rename_with(~c('CorB', 'p-valueB', 'sigB', 'Species'))
+phencorB$Trait = row.names(phencorB)
+# Merge
+(phencorSB = rbind(phencorS, phencorB))
+phencorSB$Cor = as.numeric(phencorSB$Cor)
+# Save table
+phencorSB %>% write.table(paste0(path_tables, 'PhenGScor_SB.tsv'), sep='\t', row.names=F)
+# Plot
+phencorSB$Trait = factor(phencorSB$Trait, 
+                         levels = c('Days_to_Flower', 'Spike_Length', 'Tiller_Number', 
+                                    'Biomass', 'Awn_Length',
+                                    'Flag_Leaf_Length','Flag_Leaf_Height', 
+                                    'Grain_weight', 'Spike_Number', 'Tiller_Length'))
+phencorSB_sig = phencorSB[phencorSB$sig != '',]
+
+(gPhenCor = ggplot(phencorSB_sig, aes(y= Trait,x= Cor, color = Species)) + 
+  geom_point(size = 4, position = position_dodge(width = 0.6)) +
+  xlim(-0.35, 0) +
+  geom_text(aes(label = sig), position = position_dodge(width = 0.6), vjust = -0.7) +
+  plot_theme+
+  scale_color_manual(values = c(color_bb,color_sp)) +
+  theme(axis.text.x = element_text(angle = 65,colour = "black", vjust = 0.5,face = "plain"),
+        legend.position = 'none') + 
+  ylab('Correlation coefficient' )
+  )
+```
+
+# Regression line with most significant features
+
+```{r fig.width = 8, fig.height = 8, dpi = 300, message=F}
+
+spon_raw_phen <- 
+  fread('/data/EnviromentAssociationBarley/data/input/Barley_Collection_Field_experiment_env_data.csv')
+
+spon_flowering_range = spon_raw_phen$flowering_time %>% range(na.rm = T)
+SponPhenGS$Days_to_Flower %>% range
+
+SponPhenGS$Days_to_Flower <- 
+  SponPhenGS$Days_to_Flower %>% scales::rescale(to = c(73, 147) )
+
+# Join GS of both species
+JoinGS <- rbind(BulbPhenGS[colnames(BulbPhenGS) %in% colnames(SponPhenGS)], 
+            SponPhenGS[colnames(SponPhenGS) %in% colnames(BulbPhenGS)]) %>%
+  as.data.frame
+
+# Builb Plots
+gRL_DTF = regline_plot(JoinGS, feature = 'Days_to_Flower', Xlab = "Days to flower")
+# gRL_December = regline_plot(JoinGS, 'December', "Coldest tempreture in December (°C)")
+gRL_Prec = regline_plot(JoinGS, 'Precipitation', "Average annual precipitation (mm)")
+gRL_CRFVOL = regline_plot(JoinGS, 'CRFVOL_1km', "Volumetric percentage of coarse\nfragments (>2 mm, for 1km)")
+gRL_CECSOL = regline_plot(JoinGS, 'CECSOL_1km', "Cation exchange capacity of soil\n(cmolc/kg, for 1km)")
+gRL_InvSimpson = regline_plot(JoinGS, 'InvSimpson', "Inverse Simpson Index", na.rm = T)
+# Aggregate 
+gRL = ggarrange(gRL_DTF, gRL_Prec, gRL_CRFVOL, gRL_CECSOL, 
+                ncol = 2 , nrow =2, common.legend = T)
+gRL
+ggsave(paste0(path_plots, 'MajorFeatures_Regline.png'))
+```
+
+## Interesting sites
+
+```{r}
+SponPhenGS$site[SponPhenGS$InvSimpson > 90]
+BulbPhenGS$site[BulbPhenGS$InvSimpson > 90]
+
+SponPhenGS$Days_to_Flower %>% range
+BulbPhenGS$Days_to_Flower %>% range
+```
+# GWAS GS/QCD
+
+## Bulbosum
+
+```{r}
+gff <-
+  fread('/data/Bulbosum/Genomes/Annotation/FB19_028_3_ANNOTATED.gff') %>%
+  tidyr::separate(col = 'description', sep = ';', into = c('ID', 'Parent', 'SponID', 'biotype', 'decsription', 'pfam', 'interpro')) %>%
+  dplyr::mutate(across(c('ID', 'Parent', 'SponID', 'biotype', 'decsription', 'pfam', 'interpro'), function(x) x %>% str_extract('=(.*)', group = 1) )) %>%
+  dplyr::select(chr, start, end, Parent, SponID) %>%
+  dplyr::rename(ID = Parent)
+
+qcd <-
+  fread('/data/PopGenPipe/0_GS_Bulbosum_results/tables/ANALYSIS/GS/QCD_GS_1e-04.csv') %>%
+  left_join(gff, by = 'ID') %>%
+  dplyr::mutate(SNP_pos = SNPID %>% str_extract(':([0-9]+)', group = 1) %>% as.numeric,
+                midpoint = start + ( (end - start) / 2),
+                distance = abs(SNP_pos - midpoint) %>% floor) %>%
+  dplyr::select(SNPID, ID, distance, chr, start, end, Priority, Description, `Genome Size Variation & Stress Response Comments`, SponID) %>%
+  dplyr::arrange(distance)
+
+gs <-
+  fread('/data/PopGenPipe/0_GS_Bulbosum_results/tables/ANALYSIS/GS/GS_1e-04.csv') %>%
+  left_join(gff, by = 'ID') %>%
+  dplyr::mutate(SNP_pos = SNPID %>% str_extract(':([0-9]+)', group = 1) %>% as.numeric,
+                midpoint = start + ( (end - start) / 2),
+                distance = abs(SNP_pos - midpoint) %>% floor) %>%
+  dplyr::select(SNPID, ID, distance, chr, start, end, Priority, Description, `Raw Genome Size & Stress Response Comments`, SponID) %>%
+  dplyr::arrange(distance)
+
+# Save
+qcd %>%
+  fwrite('../results/tables/GWAS_QCD_genes_HB.tsv', sep = '\t')
+gs %>%
+    fwrite('../results/tables/GWAS_GS_genes_HB.tsv', sep = '\t')
+```
+TASKS: 
+  1) Load candidate genes QCD of H.spontaneum, look on distances (also up to 500kb?)
+  2) Look on GS of H.spontaneum peak with 1e-6 pvalues threshold, what genes there?
+
+
+## Spontaneum
+
+```{r}
+gff <-
+  fread(cmd = 'grep -v \'##\' /data/EnviromentAssociationBarley/data/input/Annotation/Barley_Morex_V2_gene_annotation_PGSB.all.gff3') %>%
+  setNames(c('chr', 'method', 'feature', 'start', 'end', 'smth1' , 'strand', 'smth2', 'description')) %>%
+  dplyr::filter(feature == 'mRNA') %>%
+  tidyr::separate(col = 'description', sep = ';', into = c('ID', 'Parent', 'description', 'arhdqual', 'Ontology_term', 'primary_confidence_class', 'secondary_confidence_class')) %>%
+  dplyr::mutate(across(c('ID', 'Parent', 'description', 'arhdqual', 'Ontology_term', 'primary_confidence_class', 'secondary_confidence_class'), function(x) x %>% str_extract('=(.*)', group = 1) )) %>%
+  dplyr::select(chr, start, end, Parent) %>%
+  dplyr::rename(ID = Parent)
+
+
+qcd_HS <-
+  fread('/data/PopGenPipe/0_GS_Spontaneum_results/tables/ANALYSIS/GS/QCD_GS_bonf0.05_ChatComments.tsv', fill = T) %>%
+  setNames(c('SNPID', 'ID', 'description', 'Priority', 'CommentChat')) %>%
+  left_join(gff, by = 'ID') %>%
+  dplyr::mutate(SNP_pos = SNPID %>% str_extract(':([0-9]+)', group = 1) %>% as.numeric,
+                midpoint = start + ( (end - start) / 2),
+                distance = abs(SNP_pos - midpoint) %>% floor) %>%
+  dplyr::select(SNPID, ID, distance, chr, start, end, Priority, description, CommentChat) %>%
+  dplyr::arrange(distance)
+
+gs_HS <-
+  fread('/data/PopGenPipe/0_GS_Spontaneum_results/tables/ANALYSIS/GS/GS_SNPs_under_1e-06_genes_ChatComments.tsv') %>%
+  setNames(c('SNPID', 'ID', 'description', 'Priority', 'CommentChat')) %>%
+  left_join(gff, by = 'ID') %>%
+  dplyr::mutate(SNP_pos = SNPID %>% str_extract(':([0-9]+)', group = 1) %>% as.numeric,
+                midpoint = start + ( (end - start) / 2),
+                distance = abs(SNP_pos - midpoint) %>% floor) %>%
+  dplyr::select(SNPID, ID, distance, chr, start, end, Priority, description, CommentChat) %>%
+  dplyr::arrange(distance)
+
+# Save
+qcd_HS %>%
+  fwrite('../results/tables/GWAS_QCD_genes_HS.tsv', sep = '\t')
+gs_HS %>%
+    fwrite('../results/tables/GWAS_GS_genes_HS.tsv', sep = '\t')
+
+# Keep only important gene clusters
+qcd_HS_f <-
+  qcd_HS %>% 
+  dplyr::filter(SNPID %in% c('chr7H:618512940', 'chr4H:111157882'
+                             # , 'chr4H:111356205'
+                             )) %>%
+  dplyr::filter(!duplicated(ID))
+# Two very close SNPs, the same genes in result
+
+qcd_HS_f %>%
+  fwrite('../results/tables/GWAS_QCD_genes_only2clusters_HS.tsv')
+```
+
+# Diversity Pi
+
+```{r message = F, dpi = 300}
+is_outlier <- function(x) {
+  return(x < quantile(x, 0.25) - 1.5 * IQR(x) | x > quantile(x, 0.75) + 1.5 * IQR(x))
+}
+
+
+
+(gSponPi = SponPhenGS %>% mutate(Pi_outlier= ifelse(is_outlier(Pi), Location, as.numeric(NA))) %>% 
+  group_by(Location) %>% 
+  summarise(Pi = median(Pi), outlier = unique(Pi_outlier)) %>% 
+  ggplot(., aes(y = Pi)) + 
+  geom_boxplot(fill = color_sp) + 
+  geom_point(aes(x = 0)) +
+  geom_text_repel(aes(x = 0, label = outlier), na.rm = TRUE, hjust = -0.5) +
+  plot_theme
+)
+
+(gSponPiCorQCD = SponPhenGS %>% 
+    ggplot(., aes(x=Pi, y=Quartile.Coef.Disp)) +
+    geom_point(aes(color = factor(TajimaD_group, levels=c('Constraction', 'Expansion', 'Neutral'))),
+               size = 4) +
+    geom_smooth(method='lm') +
+    stat_cor(method = 'pearson', size = 4) +
+    plot_theme +
+    labs(color = 'Population\nstate')
+)
+
+(gSponPiCorCV = SponPhenGS %>% 
+    ggplot(., aes(x=Pi, y=Coeff.Variation)) +
+    geom_point(aes(color = factor(TajimaD_group, levels=c('Constraction', 'Expansion', 'Neutral'))),
+               size = 4) +
+    geom_smooth(method='lm') +
+    stat_cor(method = 'pearson', size = 6) +
+    plot_theme +
+    labs(color = 'Population\nstate')
+)
+
+ggarrange(gSponPiCorQCD, gSponPiCorCV,
+          labels = c('A', 'B'))
+ggsave(paste0(path_plots, 'Pi_diversity_Spontaneum.png'))
+```
+
+# Tajima's D Neutrality Test
+
+```{r message=F}
+(gTJD = ggplot(SponPhenGS, aes(TajimaD, GS_Mean_Mbp, color = TajimaD_group)) + 
+   geom_point() +
+   scale_color_manual(values = wes_palettes[[8]][c(1,2,3)]) +
+   plot_theme)
+ggsave(paste0(path_plots, 'TajimaD_x_GS_Spon.png'))
+```
+
+## TJD x SNP
+
+```{r fig.width=6, fig.height=6}
+gTJD_SNP = SponPhenGS %>% 
+  dplyr::filter(TajimaD > 0 | TajimaD < -1) %>% 
+  ggplot(., aes(TajimaD_group, SNP)) + 
+  geom_boxplot() +
+   geom_point() +
+  stat_compare_means(method = 'wilcox.test', size = 4, label.x = 0.6) +
+  plot_theme
+
+gTJD_Precipitation = SponPhenGS %>% 
+  dplyr::filter(TajimaD > 0 | TajimaD < -1) %>% 
+  ggplot(., aes(TajimaD_group, Precipitation)) + 
+  geom_boxplot() +
+    geom_point() +
+  stat_compare_means(method = 'wilcox.test', size = 4, label.x = 0.6) +
+  plot_theme
+
+gTJD_DTF = SponPhenGS %>% 
+  dplyr::filter(TajimaD > 0 | TajimaD < -1) %>% 
+  ggplot(., aes(TajimaD_group, Days_to_Flower)) + 
+  geom_boxplot() +
+    geom_point() +
+  stat_compare_means(method = 'wilcox.test', size = 4, label.x = 0.6) +
+  plot_theme
+
+gTJD_Biomass = SponPhenGS %>% 
+  dplyr::filter(TajimaD > 0 | TajimaD < -1) %>% 
+  ggplot(., aes(TajimaD_group, Biomass)) + 
+  geom_boxplot() +
+    geom_point() +
+  stat_compare_means(method = 'wilcox.test', size = 4, label.x = 0.6) +
+  plot_theme
+
+gTJD_latitude = SponPhenGS %>% 
+  dplyr::filter(TajimaD > 0 | TajimaD < -1) %>% 
+  ggplot(., aes(TajimaD_group, latitude)) + 
+  geom_boxplot() +
+    geom_point() +
+  stat_compare_means(method = 'wilcox.test', size = 4, label.x = 0.6) +
+  plot_theme
+
+gTJD_longitude = SponPhenGS %>% 
+  dplyr::filter(TajimaD > 0 | TajimaD < -1) %>% 
+  ggplot(., aes(TajimaD_group, longitude)) + 
+  geom_boxplot() +
+    geom_point() +
+  stat_compare_means(method = 'wilcox.test', size = 4, label.x = 0.6) +
+  plot_theme
+
+gTJD_pH = SponPhenGS %>% 
+  dplyr::filter(TajimaD > 0 | TajimaD < -1) %>% 
+  ggplot(., aes(TajimaD_group, pH)) + 
+  geom_boxplot() +
+    geom_point() +
+  stat_compare_means(method = 'wilcox.test', size = 4, label.x = 0.6) +
+  plot_theme
+
+gTJD_Grain = SponPhenGS %>% 
+  dplyr::filter(TajimaD > 0 | TajimaD < -1) %>% 
+  ggplot(., aes(TajimaD_group, Grain_weight)) + 
+  geom_boxplot() +
+    geom_point() +
+  stat_compare_means(method = 'wilcox.test', size = 4, label.x = 0.6) +
+  plot_theme
+
+gTJD_CECSOL = SponPhenGS %>% 
+  dplyr::filter(TajimaD > 0 | TajimaD < -1) %>% 
+  ggplot(., aes(TajimaD_group, CECSOL_1km)) + 
+  geom_boxplot() +
+    geom_point() +
+  stat_compare_means(method = 'wilcox.test', size = 4, label.x = 0.6) +
+  plot_theme
+
+gTJD_CRFVOL = SponPhenGS %>% 
+  dplyr::filter(TajimaD > 0 | TajimaD < -1) %>% 
+  ggplot(., aes(TajimaD_group, CRFVOL_1km)) + 
+  geom_boxplot() +
+  geom_point() +
+  stat_compare_means(method = 'wilcox.test', size = 4, label.x = 0.6) +
+  plot_theme
+
+gTJD_SNDPPT = SponPhenGS %>% 
+  dplyr::filter(TajimaD > 0 | TajimaD < -1) %>%
+  ggplot(., aes(TajimaD_group, SNDPPT_1km)) + 
+  geom_boxplot() +
+  geom_point() +
+  stat_compare_means(method = 'wilcox.test', size = 4, label.x = 0.6) +
+  plot_theme
+
+gTJD_GS = SponPhenGS %>% 
+  dplyr::filter(TajimaD > 0 | TajimaD < -1) %>%
+  ggplot(., aes(TajimaD_group, GS_Mean_Mbp)) + 
+  geom_boxplot() +
+  geom_point() +
+  stat_compare_means(method = 'wilcox.test', size = 4, label.x = 0.6) +
+  plot_theme
+
+(gTJD_LTR = SponPhenGS %>% 
+  dplyr::filter(TajimaD_group != 'Neutral') %>%
+  ggplot(., aes(TajimaD_group, LTR_total_Mbp, fill = TajimaD_group)) + 
+  geom_boxplot() +
+  geom_point() +
+  stat_compare_means(method = 'wilcox.test', size = 10, label.x = 0.6) +
+  plot_theme +
+    theme(legend.position = 'none',
+        axis.text = element_text(size = '22'),
+        axis.title = element_text(sizev = '24'),
+        # axis.text.x = element_text(angle = 75,colour = "black",vjust = 0.5,face = "plain")
+        ) +
+  xlab('')) +
+  ylab('Total LTR (Mbp)')
+
+(gTJD_Pi = SponPhenGS %>% 
+  dplyr::filter(TajimaD_group != 'Neutral') %>%
+  ggplot(., aes(TajimaD_group, Pi, fill = TajimaD_group)) + 
+  geom_boxplot() +
+  geom_point() +
+  stat_compare_means(method = 'wilcox.test', size = 4, label.x = 0.6) +
+  plot_theme +
+  theme(legend.position = 'none') +
+  xlab('')
+  )
+
+ggarrange(
+  # gTJD_SNP, 
+  gTJD_Precipitation, 
+          # gTJD_Biomass, gTJD_DTF, gTJD_Grain,
+          gTJD_latitude, gTJD_longitude,
+          gTJD_pH, gTJD_CECSOL, gTJD_CRFVOL, gTJD_SNDPPT,
+          # gTJD_GS, gTJD_LTR,
+          labels = c('A', 'B', 'C', 'D', 'E'
+                     # , 'F', 'G', 'H', 'I', 'J', 'K', 'L', 'M'
+                     ))
+```
+
+
+# TEDiv
+
+```{r fig.width=5, fig.height=4, message=F}
+land = read.table(path_SponTEdiv, header = T)
+
+# plot
+(gSponLTRdiv <- ggplot(land, aes(100-div))+
+     geom_histogram(aes(y=..count../1e+06*100), binwidth = 1, fill = color_sp)+
+     ylab("Genome %")+
+     xlab("Blastn divergence (read vs dnaPipeTE LTR contig)")+
+     plot_theme +
+     theme(legend.position = 'none'))
+
+   # export
+ggsave(paste0(path_plots, 'LTRdiv_Spontaneum.png'))
+```
+
+# PieChart TEfamilies
+
+## Made by reads ratio
+
+```{r dpi = 300}
+dt = fread('/data/TE/dnaPipeTE/TEST/xbc_1M_nrLTR_80cpu/30_14/reads_per_component_and_annotation', sep = ' ', fill = T)
+
+fam_vec <-
+  parallel::mclapply(1:nrow(dt), function(i){
+    rep(dt$V6[i], dt$V1[i])
+  }, mc.cores = 100) %>%
+    unlist
+
+fam_vec %>% table %>% as.numeric %>% setNames(c('Other', 'LTR/Copia', 'LTR/Gypsy', 'LTR/unknown')) %>% pie(col = c("#69b3a2", "#404080", "#e07b39", 'darkred'))
+```
+## Made by contig ratio
+
+```{r dpi = 300}
+dt = fread('/data/TE/dnaPipeTE/TEST/xbc_1M_nrLTR_80cpu/30_14/reads_per_component_and_annotation', sep = ' ', fill = T)
+
+dt$V6 %>% table %>% as.numeric %>% setNames(c('Other', 'LTR/Copia', 'LTR/Gypsy', 'LTR/unknown')) %>% pie(col = c("#69b3a2", "#404080", "#e07b39", 'darkred'))
+```
+
+# Recombination Rate
+```{r}
+ggplot(SponPhenGS, aes(GS_Mean_Mbp, MedianRR)) +
+  geom_point()
+```
+
+# Plots for Article
+
+## Figure 1
+```{r fig.width=12, fig.height=16, message=F, warning=F}
+ggarrange(gMap, gQCD, gSponGS, gSponPCA, gBulbGS, gBulbPCA,
+          labels = c('A', 'B', 'C', 'D', 'E', 'F'),
+          ncol = 2, nrow = 3)
+```
+
+Figure 1: Genome size variation among Hordeum species. H.spontaneum marked as blue and H.bulbosum as red. A) Geographic map of sampling locations. B) Comparison of quartile coefficient of dispersion, C) H.spontaneum genome size variation, D) PCA analyses of H.spontaneum population structure, E) H.bulbosum genome size variation, F) PCA analyses of H.bulbosum population structure
+
+#TODO
+1) Change colors
+2) snmf clusters to PCA
+3) blastn divergence -> time age of divergence
+
+```{r fig.width=12, fig.height=16, message=F, warning=F}
+ggarrange(gEffSize, gPhenCor,
+          gRL_Prec, gRL_CRFVOL, gRL_DTF,
+          labels = c('A', 'B', 'C', 'D', 'E'),
+          ncol = 2, nrow = 3)
+```
+
+Figure 2: Association between genome size variation, environmental factors and plant fitness.  H.spontaneum marked as blue and H.bulbosum as red. A) Contribution of environmental factors to genome size variation B) Pearson's correlation coefficients between genome size and plant fitness traits. Linear relationship between genome size and Precipitation (C), CECSOL (D) and CRFVOL (E). 
+
+## Figure 3
+```{r fig.width=12, fig.height=6, message=F, warning=F}
+ggarrange(gSponLTR, gSponLTRdiv,
+          labels = c('A', 'B'))
+
+range(BulbPhenGS$GS_Mean_Mbp)
+```
+
+  Figure 3: The genomic factors affecting genome size variation. A) Correlation between genome size and amount of LTR. B) LTR divergence plot of H.spontaneum genome. 
+
+gSponLTR
+gBulbPCA
+gSponPCA
+gBulbGS
+gSponGS
+gQCD
+gRL
+gMap
+gEffSizeSpon
+gEffSizeBulb
+Supplementary:
+gMultiCor

@@ -1,0 +1,75 @@
+---
+title: "Enrichment"
+author: "Evgenii Potapenko"
+date: "2025-12-26"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+library(clusterProfiler)
+library(tidyverse)
+library(data.table)
+library(dplyr)
+library(magrittr)
+```
+
+
+
+# H. spontaneum
+
+```{r}
+term2gene = fread('../data/TERM2GENE_HS.tsv', header = F) %>% setNames(c('GO_ID', 'Gene_ID'))
+term2name = fread('../data/TERM2NAME_HS.tsv', header = F) %>% setNames(c('GO_ID', 'Description'))
+background_genes = term2gene$Gene_ID %>% unique
+foreground_genes = fread('../data/HS_GS_geneset_noTE.list', header = F)$V1
+################
+
+ego <- enricher(
+  gene          = foreground_genes,
+  universe      = background_genes,
+  TERM2GENE     = term2gene,
+  TERM2NAME     = term2name,
+  pAdjustMethod = "BH"
+)
+
+ego %>% 
+  as.data.frame %T>%
+  fwrite('../results/tables/GO_GS_HS.tsv', sep = '\t', row.names = F)
+```
+
+Significantly enriched (padj = 0.007) by GO:0031047	regulatory ncRNA-mediated gene silencing with 3 genes: Transposase (ALP1-like; HORVU.MOREX.r2.3HG0204020), Myb/SANT-like DNA-binding domain protein (HORVU.MOREX.r2.3HG0204030) and Argonaute (HORVU.MOREX.r2.3HG0204460).
+CCR4-NOT absense at all in GO, but still it takes part in TE silencing as was showed by recent study on Arabidopsis. Functions RNA decay, post-transcriptional regulation.
+
+
+RNA / DNA helicases (supporting silencing pathways). Often co-opted in silencing or genome defense, but not RdDM-specific.
+ATP-dependent RNA helicase, putative	RNA processing, possibly siRNA precursor handling
+ATP-dependent DNA helicase PIF1	Genome stability, TE suppression
+Holliday junction ATP-dependent DNA helicase RuvB	Chromatin remodeling, replication stress
+
+# H. spontaneum
+
+```{r}
+term2gene = fread('../data/TERM2GENE_HB.tsv', header = F) %>% setNames(c('GO_ID', 'Gene_ID'))
+term2name = fread('../data/TERM2NAME_HB.tsv', header = F) %>% setNames(c('GO_ID', 'Description'))
+background_genes = term2gene$Gene_ID %>% unique
+foreground_genes = fread('../data/HB_GS_geneset.list', header = F)$V1
+
+################
+
+ego <- enricher(
+  gene          = foreground_genes,
+  universe      = background_genes,
+  TERM2GENE     = term2gene,
+  TERM2NAME     = term2name,
+  pAdjustMethod = "BH"
+)
+
+ego %>% 
+  as.data.frame %T>%
+  fwrite('../results/tables/GO_GS_HB.tsv', sep = '\t', row.names = F)
+```
+
+Lipid storage (via Seipin) is also a stress-buffering trait, providing energy under stress.
+
+Therefore, selection for larger or smaller genomes could indirectly affect lipid storage capacity.

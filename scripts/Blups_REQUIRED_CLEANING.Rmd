@@ -1,0 +1,394 @@
+---
+title: "blup"
+author: "Tal Amar"
+date: "2023-08-06"
+output:
+  html_document: default
+  pdf_document: default
+---
+
+```{r message=FALSE, warning=FALSE}
+
+library(ggplot2)
+library(lme4)
+library(insight)
+library(inti)
+```
+
+```{r}
+read.csv('../data/input//Barley_Collection_Field_experiment_env_data_2.csv')
+```
+
+# data cleaning
+
+```{r}
+
+traits = c('Plant.Biomass', 'flowering_time', 'Spike.Length', 'Tiller.Length', 'Number.Of.Tillers', 'Awn.Length', 'Flag.Length', 'Z10_GDD', 'Z11_GDD', 'Z5_GDD', 'Grain_weight', 'number_of_grains', 'Grain_per_spike')
+
+df_all = read.csv('../data/input//Barley_Collection_Field_experiment_env_data_2.csv') %>%
+  dplyr::select(short_Tag, season, site, Block_no, !!traits)
+
+# deleting all the rows with morex and clipper
+df_all = df_all[!grepl("^[cCM]", df_all$short_Tag),]
+
+# adding block_season column for model
+df_all$season_Bl <- paste0(df_all$season,".",df_all$Block_no)
+
+
+df_all$short_Tag = as.factor(df_all$short_Tag)
+df_all$season_Bl = as.factor(df_all$season_Bl)
+df_all$Block_no = as.factor(df_all$Block_no)
+# deleting block 2,4 in 2019
+# df_all = subset(df_all, !(Block_no %in% c(2, 4) & season == 2019)) 
+
+
+lapply(traits, function(trait){
+  
+  df = df_all
+  df$outlier = abs(scale(df_all[[trait]])) > 4
+  
+  df %>% 
+    ggplot(aes_string('Block_no', trait, fill = 'Block_no')) +
+      facet_grid( ~ season) +
+      geom_boxplot(na.rm = T) +
+      geom_point(aes(color = outlier), na.rm = T)
+  
+})
+
+# Drop Awn.Length
+traits = traits[-6]
+
+# drop strong outliers, replace with NA
+for(trait in traits){
+  
+  mask = abs(scale(df_all[[trait]])) > 10
+
+  df_all[[trait]][mask] <- NA
+
+}
+```
+
+# TEMP
+```{r}
+df_all %>% 
+  dplyr::group_by(season) %>%
+  dplyr::summarise_all(function(x) mean(x, na.rm = T))
+
+```
+
+```{r}
+mean_df <-
+  df_all %>%
+    dplyr::select(-short_Tag, -season, -site, -Block_no, -season_Bl) %>%
+    apply(2, function(x) mean(x, na.rm = T)) %>%
+    enframe %>%
+    setNames(c('Trait', 'Mean'))
+
+range_df <-
+  df_all %>%
+    dplyr::select(-short_Tag, -season, -site, -Block_no, -season_Bl) %>%
+    apply(2, function(x) range(x, na.rm = T) %>% round(1) %>% paste(collapse = ' - ')) %>%
+    enframe %>%
+    setNames(c('Trait', 'Range'))
+
+min_df <-
+  df_all %>%
+    dplyr::select(-short_Tag, -season, -site, -Block_no, -season_Bl) %>%
+    apply(2, function(x) min(x, na.rm = T) %>% round(1) ) %>%
+    enframe %>%
+    setNames(c('Trait', 'Min'))
+
+max_df <-
+  df_all %>%
+    dplyr::select(-short_Tag, -season, -site, -Block_no, -season_Bl) %>%
+    apply(2, function(x) max(x, na.rm = T) %>% round(1) ) %>%
+    enframe %>%
+    setNames(c('Trait', 'Max'))
+
+median_df <-
+  df_all %>%
+    dplyr::select(-short_Tag, -season, -site, -Block_no, -season_Bl) %>%
+    apply(2, function(x) median(x, na.rm = T) %>% round(1) ) %>%
+    enframe %>%
+    setNames(c('Trait', 'Median'))
+
+sd_df <-
+  df_all %>%
+    dplyr::select(-short_Tag, -season, -site, -Block_no, -season_Bl) %>%
+    apply(2, function(x) sd(x, na.rm = T) %>% round(2) ) %>%
+    enframe %>%
+    setNames(c('Trait', 'SD'))
+```
+
+# Try to save FT by year separately
+
+```{r}
+df = read.csv('../data/input//Barley_Collection_Field_experiment_env_data_2.csv') %>%
+  dplyr::select(short_Tag, season, site, Block_no, flowering_time)
+keep = read.csv('../data/input/KEEP_SAMPLES_plink.list', header = F) %>%
+  dplyr::mutate(V1 = paste0('HS', gsub('_', '', V1)))
+
+df2 <-
+  df %>%
+    dplyr::filter(season == 2021) %>%
+    dplyr::group_by(short_Tag) %>%
+    dplyr::summarise(flowering_time = mean(flowering_time, na.rm = T)) %>%
+    dplyr::filter(short_Tag %in% keep$V1)
+all(df2$short_Tag == keep$V1)
+
+df2 %>%
+  dplyr::select(flowering_time) %>%
+  fwrite('../../EnvNew/THINNED/data/PREDICTORS_ft_2021.tsv', sep = '\t', col.names = T, row.names = F, quote = F)
+df2 %>%
+  dplyr::select(flowering_time) %>%
+  dplyr::mutate(flowering_time = flowering_time %>% scale) %>%
+  fwrite('../../EnvNew/THINNED/data/PREDICTORS_ft_2021_scale.tsv', sep = '\t', col.names = T, row.names = F, quote = F)
+
+```
+
+# guy calculation
+
+## herit fun
+
+```{r}
+
+herit_calc <- function(df_all,phenotypes,colorPheno_vec,choose2color){
+  
+  herit_vals = c()
+  df = df_all
+    
+  for(i in phenotypes){
+    
+    print(i)
+    
+    df_sub <-
+      df %>% 
+        dplyr::select(short_Tag, season, Block_no, !!i) %>%
+        na.omit()
+    
+    phenotype = scale(df_sub[[i]])
+    
+    seasons = (df_sub$season %>% unique %>% length) > 1
+    
+    if(seasons){
+    mdl_all = lmer(phenotype~(1|short_Tag)+(1|season)+(1|Block_no),data = df_sub, control = lmerControl(optCtrl = list(maxfun = 10000))) # random model
+    } else {
+    mdl_all = lmer(phenotype~(1|short_Tag)+(1|Block_no),data = df_sub, control = lmerControl(optCtrl = list(maxfun = 10000))) # random model
+    }
+    #mdl_all = lmer(phenotype~short_Tag+(1|season_Bl),data = df_all) # fixed model
+    
+    mdl_var = get_variance(mdl_all)
+    
+    herit = mdl_var$var.intercept[1]/(mdl_var$var.random+mdl_var$var.residual) # random model
+    #herit = mdl_var$var.fixed/(mdl_var$var.fixed+mdl_var$var.random+mdl_var$var.residual) # fixed model
+    
+    herit_vals = c(herit_vals,herit)
+  }
+  
+  herit_data = data.frame(pheno = phenotypes,heritability = herit_vals)
+  
+  # ordering the data
+  herit_data$heritability = round(herit_data$heritability,digits = 3)
+  herit_data = herit_data[order(herit_data$heritability),]
+  herit_data$color = rep(choose2color[1],nrow(herit_data))
+  herit_data[herit_data$pheno == colorPheno_vec,]$color = choose2color[2]
+  
+  return(herit_data)
+
+}
+
+
+```
+
+## h\^2 calc
+
+```{r}
+
+# "cm_1000gdd","ProteinAsis.","StarchAsis.","BetaglucansAsis.","FiberAsis."
+
+## mising
+# 2019 - no.of.spiklets
+# 2020 - plant biomass,Awn_length,flag_length,no.of.spiklets,grain_weight,number_of_grains,Grain_per_spike
+# 2021 - plant biomass,flag_length,number_of_grains,Grain_per_spike
+
+color_vec = c("flowering_time")
+colorPick = c("#439AD4","#D8B55E")
+
+herit_df = herit_calc(df_all, traits, color_vec, colorPick)
+
+
+
+df_all[traits] %>% apply(2, function(x) is.na(x) %>% sum ) 
+```
+
+### Join with Mean/Range
+
+```{r}
+baseinfo_df <-
+  herit_df %>% 
+    dplyr::select(-color) %>%
+    dplyr::rename(Trait = pheno) %>%
+    left_join(min_df) %>%
+    left_join(max_df) %>%
+    left_join(mean_df) %>%
+    left_join(median_df) %>%
+    left_join(sd_df) %>%
+    dplyr::select(Trait, Min, Max, Mean, Median, SD, heritability) %>%
+    dplyr::arrange(desc(heritability))
+
+baseinfo_df %>%
+  fwrite('../results/baseinfo_Traits.tsv', sep = '\t', col.names = T, row.names = F, quote = F)
+```
+
+## plot h\^2
+
+```{r}
+ggplot(herit_df, aes(x=reorder(pheno,heritability),y=heritability))+
+  geom_bar(stat = "identity"
+           #, color = herit_df$color, fill=herit_df$color
+           ) +
+  coord_flip()+
+  theme(legend.position = "none")+
+  labs(x = "Phenotyps",y= "Heritability")+
+  theme_bw()
+
+herit_df %>% dplyr::arrange(desc(heritability))
+```
+
+# inti calculation
+
+```{r eval=FALSE, include=FALSE}
+hr = H2cal(data = df_all, 
+      trait="flowering_time",
+      gen.name = "short_Tag",
+      rep.n = 11,
+      fixed.model = "0 +short_Tag+(1|season_Bl)",
+      random.model = "1 +(1|short_Tag)+(1|season_Bl)")
+
+hr
+df <-
+  data.frame(a = df.list$Plant.Biomass$Plant.Biomass,
+           b = df_all %>% dplyr::group_by(short_Tag) %>% dplyr::summarise(trait = mean(Plant.Biomass, na.rm = T)) %>% .$trait
+           )
+
+ggplot(df, aes(b, a)) +
+  geom_point()
+```
+
+# Blup_calc fun
+
+```{r}
+blup_calc <- function(df_all, phen_name){
+  
+  df_sub <-
+      df_all %>% 
+        dplyr::select(short_Tag, season, Block_no, all_of(phen_name)) %>%
+        na.omit()
+    
+  phenotype = scale(df_sub[[phen_name]])
+  
+  seasons = (df_sub$season %>% unique %>% length) > 1
+  
+  if(seasons){
+  mdl_all = lmer(phenotype~(1|short_Tag)+(1|season)+(1|Block_no),
+                 data = df_sub, 
+                 control = lmerControl(optCtrl = list(maxfun = 10000))) # random model
+  } else {
+  mdl_all = lmer(phenotype ~ (1 | short_Tag) + (1 | Block_no),
+                 data = df_sub, control = lmerControl(optCtrl = list(maxfun = 10000))) # random model
+  }
+  
+  model_cof = summary(mdl_all)
+  
+  get_variance(mdl_all)
+  mdl_blup = coef(mdl_all)$short_Tag
+  
+  mdl_blup$short_Tag = rownames(mdl_blup)
+  
+  colnames(mdl_blup) = c(phen_name,"Genotype")
+  
+  return(mdl_blup)
+}
+
+```
+
+# blup
+
+```{r}
+# index_blup = blup_calc(df_all,"IndexCenterd")
+# fiber_blup = blup_calc(df_all,"FiberCenterd")
+sampls = read.table('../data/input/samples.list')$V1
+
+df_all <-
+  df_all %>% 
+    dplyr::mutate(short_Tag = paste0(substr(short_Tag, 3,4), '_', substr(short_Tag, 5,6 ))) %>%
+    dplyr::filter(short_Tag %in% sampls)
+
+df_all %>%
+  write.table('../data/input/GWAS_all_traits_FilteredOutliers.raw.tsv', col.names = T, row.names = F, quote = F, sep = '\t')
+
+df.res <-
+  lapply(traits, function(phen) {
+    df <-
+      blup_calc(df_all, phen)
+  }) %>%
+    purrr::reduce(dplyr::full_join, by = 'Genotype') %>%
+    dplyr::select(Genotype, everything())
+  
+df.res = df.res[order(match(df.res$Genotype, sampls)),]
+all(df.res$Genotype == sampls)
+
+df.res <-
+  apply(df.res[-1], 2, function(x) { 
+    x[is.na(x)] <- mean(x, na.rm = T)
+    return(x)
+    }) %>% 
+    as.data.table
+df.res$Genotype = sampls # return genotypes
+
+df.res$harvest_index = (df.res$number_of_grains * df.res$Grain_weight) / df.res$Plant.Biomass
+df.res$spike_density = df.res$Grain_per_spike / df.res$Spike.Length
+df.res$growth_rate = df.res$Z10_GDD - df.res$Z5_GDD
+
+df.res$spike_density %>% hist
+df.res$harvest_index %>% hist
+df.res$growth_rate %>% hist
+df.res$flowering_time %>% hist
+
+df.res %>%
+  dplyr::select(Genotype, everything()) %>%
+  write.table('../data/input/GWAS_all_traits_FiltredOuliers.tsv', sep = '\t', col.names = T, row.names = F, quote = F)
+```
+
+# normality check
+
+```{r}
+# p1 = ggplot(index_blup, aes(x=IndexCenterd)) +
+#   geom_histogram(aes(y=..density..),position="identity", alpha=0.5, colour = "white")+
+#   geom_density(alpha=0, fill="white")+
+#   geom_vline(data=index_blup, aes(xintercept=mean(IndexCenterd,na.rm = TRUE)),linetype="dashed",colour = "#FF3721")+
+#   geom_vline(data=index_blup, aes(xintercept=mean(IndexCenterd,na.rm = TRUE)-sd(IndexCenterd,na.rm = TRUE)),linetype="dashed")+
+#   geom_vline(data=index_blup, aes(xintercept=mean(IndexCenterd,na.rm = TRUE)+sd(IndexCenterd,na.rm = TRUE)),linetype="dashed")+
+#   theme_classic(base_size = 18)+
+#   ylab("Density")+
+#   xlab("BLUPs")+
+#   theme(plot.title = element_text(hjust = 0.5))
+# p1
+
+shapiro.test(index_blup$IndexCenterd)
+hist(index_blup$IndexCenterd)
+
+```
+
+# Prepare raw table for Supp
+
+```{r}
+dt = fread('../data/input//Barley_Collection_Field_experiment_env_data_2.csv')
+
+dt %>%
+  dplyr::mutate(Growth_rate = Z10_GDD - Z5_GDD) %>%
+  dplyr::select(site, short_Tag, season, Block_no, Tiller.Length, Number.Of.Tillers, Spike.Length, Flag.Length, Plant.Biomass, flowering_time, Grain_weight, Growth_rate) %>%
+  dplyr::filter(short_Tag %>% startsWith('HS')) %>%
+  fwrite('../results/tables/Phenotypic_data_SuppTable.csv', sep = ',')
+```
+

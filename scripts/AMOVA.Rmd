@@ -1,0 +1,202 @@
+---
+title: "AMOVA"
+output: html_document
+date: "2025-01-26"
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+
+if(!require('poppr')) BiocManager::install('poppr'); library(poppr)
+if(!require('vcfR')) BiocManager::install('vcfR'); library(vcfR)
+if(!require('adegenet')) BiocManager::install('adegenet'); library(adegenet)
+library(ggplot2)
+```
+
+```{r}
+# Read VCF file and convert to genind format
+vcf <- vcfR::read.vcfR("/data/PopGenPipe/Hbulb_hap4_MISS03_LD02_results/populations.snps.reH.S.fix.HetReplaced_MAF0.05_MISS0.3.vcf")
+my_genind <- vcfR2genind(vcf, 
+                   return.alleles = TRUE
+                   ,ploidy = 2)
+my_genlight <- vcfR2genlight(vcf, n.cores =100)
+ploidy(my_genind)
+# Read population information from a file
+tabla <- fread("/data/PopGenPipe/data/Hbulb_metadata.f.traits.tsv")
+
+strata(my_genind) = tabla %>% dplyr::mutate(pop = as.character(site)) %>% dplyr::select(sample, pop)
+pop(my_genind) = tabla$site
+```
+
+# Calculate AMOVA
+
+```{r}
+# Calculate genetic distance and perform AMOVA
+gen.dist <- bitwise.dist(my_genind, 
+             euclidean = T, 
+             threads = 100)
+
+AMOVA <- poppr.amova(my_genind, 
+                     ~pop,
+                     ,dist = gen.dist
+                     ,within = FALSE,
+                     ,squared=FALSE,
+                     quiet = TRUE,
+                     threads = 100)
+AMOVA
+```
+
+# Calculate sig
+
+```{r}
+# Perform randomization and compare with observed AMOVA
+AMOVAsignif <- randtest(AMOVA, nrepet = 999)
+plot(AMOVAsignif)
+AMOVAsignif
+```
+
+
+
+```{r}
+
+# Create data frame for the pie chart
+variations <- data.frame(
+  Source = c("Between pop", "Within pop"),
+  Percentage = AMOVA$componentsofcovariance$`%`[1:2]
+)
+
+# Create the main pie chart
+pie_chart <- ggplot(variations, aes(x = "", y = Percentage, fill = Source)) +
+  geom_bar(stat = "identity", width = 1) +
+  coord_polar("y", start = 0) +
+  scale_fill_manual(values = c("#FF9999", "#66B2FF")) +
+  theme_minimal() +
+  theme(
+    axis.title = element_blank(),
+    panel.grid = element_blank(),
+    axis.text = element_blank(),
+    plot.title = element_text(hjust = 0.5, size = 14, face = "bold"),
+    plot.subtitle = element_text(hjust = 0.5, size = 10),
+    legend.title = element_text(size = 12),
+    legend.text = element_text(size = 10)
+  ) +
+  labs(
+    title = "AMOVA Results",
+    subtitle = paste("p-value =", 
+                     AMOVAsignif$pvalue,
+                     "\nPhi-samples-total =", 
+                     round(AMOVA$statphi$Phi, 4))
+  )
+
+# Add percentage labels
+pie_chart <-
+  pie_chart + 
+   geom_text(aes(label = sprintf("%.1f%%", Percentage)),
+            position = position_stack(vjust = 0.5))
+pie_chart
+
+# Save AMOVA and AMOVAsignif
+AMOVA_result <-
+  list(AMOVA = AMOVA,
+     AMOVArandtest = AMOVAsignif)
+
+
+```
+
+
+# Hspontaneum
+
+```{r}
+# Read VCF file and convert to genind format
+vcf <- vcfR::read.vcfR("/data/EnviromentAssociationBarley/data/input/Barley_NewCall_doneFill.noH.GT.MAF0.05.MISS0.1.thinned_sampled10000.vcf")
+my_genind <- vcfR2genind(vcf, 
+                   return.alleles = TRUE)
+ploidy(my_genind)
+# Read population information from a file
+tabla <- fread("/data/EnvNew/TakeAsMaxAsWeCan_byCHUNKS/joined/300/sample_site.tsv")
+
+my_genind$strata = tabla %>% dplyr::mutate(pop = as.character(population)) 
+```
+
+# Calculate AMOVA
+
+```{r}
+# Calculate genetic distance and perform AMOVA
+# Create distance matrix properly
+#gen.dist <- dist(tab(my_genind))
+gen.dist <- bitwise.dist(my_genind, 
+             euclidean = T, 
+             threads = 100)
+# Verify dimensions match
+# dim(tab(my_genind))
+# dim(as.matrix(gen.dist))
+
+# str(my_genind)
+# table(pop(my_genind))
+
+AMOVA <- poppr.amova(my_genind, 
+                     ~pop,
+                     ,dist = gen.dist
+                     ,within = FALSE,
+                     ,squared=FALSE,
+                     quiet = TRUE,
+                     threads = 100)
+AMOVA
+```
+
+# Calculate sig
+
+```{r}
+# Perform randomization and compare with observed AMOVA
+AMOVAsignif <- randtest(AMOVA, nrepet = 999)
+plot(AMOVAsignif)
+AMOVAsignif
+```
+
+# Plot
+
+```{r}
+
+# Create data frame for the pie chart
+variations <- data.frame(
+  Source = c("Between pop", "Within pop"),
+  Percentage = AMOVA$componentsofcovariance$`%`[1:2]
+)
+
+# Create the main pie chart
+pie_chart <- ggplot(variations, aes(x = "", y = Percentage, fill = Source)) +
+  geom_bar(stat = "identity", width = 1) +
+  coord_polar("y", start = 0) +
+  scale_fill_manual(values = c("#FF9999", "#66B2FF")) +
+  theme_minimal() +
+  theme(
+    axis.title = element_blank(),
+    panel.grid = element_blank(),
+    axis.text = element_blank(),
+    plot.title = element_text(hjust = 0.5, size = 14, face = "bold"),
+    plot.subtitle = element_text(hjust = 0.5, size = 10),
+    legend.title = element_text(size = 12),
+    legend.text = element_text(size = 10)
+  ) +
+  labs(
+    title = "AMOVA Results",
+    subtitle = paste("p-value =", 
+                     AMOVAsignif$pvalue,
+                     "\nPhi-samples-total =", 
+                     round(AMOVA$statphi$Phi, 4))
+  )
+
+# Add percentage labels
+pie_chart <-
+  pie_chart + 
+   geom_text(aes(label = sprintf("%.1f%%", Percentage)),
+            position = position_stack(vjust = 0.5))
+pie_chart
+
+# Save AMOVA and AMOVAsignif
+AMOVA_result <-
+  list(AMOVA = AMOVA,
+     AMOVArandtest = AMOVAsignif)
+
+```
+

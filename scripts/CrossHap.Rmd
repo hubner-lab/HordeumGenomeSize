@@ -1,0 +1,189 @@
+---
+title: "CrossHap"
+author: "Evgenii Potapenko"
+date: "2026-02-15"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+library(data.table)
+library(dplyr)
+library(ggplot2)
+library(tidyverse)
+library(magrittr)
+library(parallel)
+library(ggpubr)
+```
+
+
+# Crosshap tool
+https://jacobimarsh.github.io/crosshap/
+
+## Load files
+
+```{r}
+# install.packages("crosshap")
+library(crosshap)
+
+
+#Read example data into R and standardize using helper functions
+vcf <- read_vcf('/data/PopGenPipe/0_GS_Spontaneum_results/REGION_analysis/filtred/output_region.recode.vcf')
+vcf$ID = paste0(vcf$`#CHROM`, ':', vcf$POS)
+#VCF is provided as additional argument to help assign column and row names
+LD <- read_LD('/data/PopGenPipe/0_GS_Spontaneum_results/REGION_analysis/filtred/output_region_imputed.ld', vcf = vcf)
+pheno <- read_pheno('/data/PopGenPipe/0_GS_Spontaneum_results/REGION_analysis/filtred/phen.tsv')
+metadata <- read_metadata('/data/PopGenPipe/0_GS_Spontaneum_results/REGION_analysis/filtred/metadata.tsv')
+```
+
+## Analysis
+
+```{r}
+#Add minimum Marker Group SNP count
+MGmin <- 50
+minHap = 15
+#Add list of epsilon values to run haplotyping on
+epsilon <- c(0.001)
+
+#Run the haplotyping at all provided epsilon values
+HapObject <- run_haplotyping(vcf = vcf,
+                LD = LD,
+                pheno = pheno,
+                metadata = metadata,
+                epsilon = epsilon,
+                MGmin = MGmin
+                ,minHap = minHap
+                )
+```
+
+```{r}
+library(qs)
+# qsave(HapObject, '../intermediate/hap_object_MGmin50_minHap15.qs')
+HapObject = qread('../intermediate/hap_object_MGmin50_minHap15.qs')
+
+# Grain weight
+# qsave(HapObject, '../intermediate/hap_object_MGmin50_minHap15_GrainWeight.qs')
+HapObject$Haplotypes_MGmin50_E0.001$Indfile %>%
+  dplyr::filter(hap == 'E') %>%
+  .$Ind
+```
+
+### Choose epsilon
+
+```{r fig.width = 15}
+hap_clustree <- clustree_viz(HapObject,
+                              type = 'hap')
+hap_clustree
+```
+
+```{r fig.width = 20, fig.height=30, dpi = 1200}
+
+library(RColorBrewer)
+library(grDevices)
+
+# Backup original function
+original_brewer_pal <- RColorBrewer::brewer.pal
+
+# Create wrapper function with high-contrast 30-color palette
+extended_brewer_pal <- function(n, name) {
+  if (name == "Dark2" && n > 8) {
+    # High-contrast 30-color palette - maximally distinguishable
+    
+    high_contrast_30 <- c(
+      "#FF4500", # Orange Red
+      "#1F78B4", # Blue  
+      "#33A02C", # Green
+      "#FF7F00", # Orange
+      "#6A3D9A", # Purple
+      "#B15928", # Brown
+      "#A6CEE3", # Light Blue
+      "#B2DF8A", # Light Green
+      "#FB9A99", # Pink
+      "#FDBF6F", # Light Orange
+      "#CAB2D6", # Light Purple
+      "#FFFF99", # Yellow
+      "#000000", # Black
+      "#999999", # Gray
+      "#F781BF", # Magenta
+      "#00CED1", # Dark Turquoise
+      "#FFD700", # Gold
+      "#8B0000", # Dark Red
+      "#006400", # Dark Green
+      "#4B0082", # Indigo
+      "#FF1493", # Deep Pink
+      "#00FF7F", # Spring Green
+      "#DC143C", # Crimson
+      "#00BFFF", # Deep Sky Blue
+      "#ADFF2F", # Green Yellow
+      "#FF69B4", # Hot Pink
+      "#CD853F", # Peru
+      "#40E0D0", # Turquoise
+      "#EE82EE", # Violet
+      "#98FB98"  # Pale Green
+    )
+    
+    # Return the first n colors from our high-contrast palette
+    return(high_contrast_30[1:min(n, 30)])
+  } else {
+    return(original_brewer_pal(n, name))
+  }
+}
+
+# Temporarily override the function
+assignInNamespace("brewer.pal", extended_brewer_pal, ns = "RColorBrewer")
+
+Hap_viz <- crosshap_viz(HapObject = HapObject, epsilon = 0.001
+                        # , plot_left = 'pos'
+                        )
+Hap_viz
+ggsave(filename = '../results/plots/CrossHap.svg',
+       device = svglite::svglite,
+       # width = 4, 
+       # height = 10,     # размер
+       # units = "in",              # "in", "cm" или "mm"
+       bg = "transparent"       # прозрачный фон (по желанию))
+)
+```
+
+### Phen box plot
+
+```{r}
+# install.packages("gghalves")
+library(gghalves)
+
+df = HapObject$Haplotypes_MGmin50_E0.5$Indfile
+my_colors = c('#4197d8', "#f8c120", '#413496', '#495226', '#d60b6f', '#e66519')
+
+ggplot(df, aes(x = hap, y = Pheno, fill = hap)) +
+  geom_half_violin(side = "l", alpha = 1, width = 0.8, trim = TRUE) +
+  geom_half_boxplot(side = "r", width = 0.3, alpha = 1, outlier.shape = NA) +
+  # geom_jitter(width = 0.1, alpha = 0.7, size = 1.8, color = 'black') +
+  stat_compare_means(
+    comparisons = list(c('0', 'E'), c('A', 'E'), c('B', 'E'), c('C', 'E'), c('D', 'E')),
+    method = "wilcox.test",
+    label = "p.signif"
+  ) +
+  scale_fill_manual(values = my_colors) +
+  # scale_fill_viridis_d(option = "plasma") +
+  # scale_color_viridis_d(option = "plasma") +
+  theme_bw(base_size = 14) +
+  theme(
+    legend.position = "none",
+    panel.grid = element_blank(),
+    axis.text.x = element_text(angle = 30, hjust = 1, size = 12),
+    axis.title = element_text(size = 14, face = "bold"),
+    axis.text.y = element_text(size = 12)
+  ) +
+  labs(y = "Genome size (Mbp)", x = 'Haplotype')
+
+ggsave(filename = paste0('../results/plots/', 
+              'SNPsplit_Haplotype_HS.svg'),
+       device = svglite::svglite,
+       width = 5.5,
+       height = 4.5,     # размер
+       units = "in",              # "in", "cm" или "mm"
+       bg = "transparent",      # прозрачный фон (по желанию))
+       fix_text_size = F
+)
+
+```

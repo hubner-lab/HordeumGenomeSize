@@ -1,0 +1,331 @@
+---
+title: "tmp"
+author: "Evgenii Potapenko"
+date: "2025-06-30"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+library(qs)
+library(data.table)
+library(dplyr)
+library(see)
+library(ggplot2)
+library(raster)
+library(ggspatial)
+library(scatterpie)
+library(magrittr)
+```
+
+# INPUTS
+
+```{r}
+
+# args = commandArgs(trailingOnly=TRUE)
+# Print the command that called the R script
+					# message(paste("Rscript called with:", commandArgs()[1], paste(args, collapse = " ")))
+
+#################################
+# SPONTANEUM
+SAMPLES = '/data/PopGenPipe/0_GS_Spontaneum_results/Metadata_filtered_arranged.tsv'
+CLUSTERS = '/data/PopGenPipe/0_GS_Spontaneum_results/tables/SNMF_clusters_K3.tsv'
+RASTER_LAYER = '/data/PopGenPipe/0_GS_Spontaneum_results/intermediate/Climate_present_RasterStack.grd'
+IBD = '/data/PopGenPipe/0_GS_Spontaneum_results/tables/IBD_notIsolated.tsv'
+TAJIMA = '/data/PopGenPipe/0_GS_Spontaneum_results/tables/TajimaD.tsv'
+PI_DIVERSITY = '/data/PopGenPipe/0_GS_Spontaneum_results/tables/Pi_diversity.tsv'
+
+CUSTOM_TRAIT = NULL
+PALLETE_MAP = 1022614
+PALLETE_MAP_reverse = FALSE
+PIE_SIZE = 10
+PIE_ALPHA = 0.6
+IBD_ALPHA = 0.6
+IBD_COLOR = 'black'
+
+bio = 'bio_12'
+#################################
+set.seed(42)
+# Choose colors
+my.colors = c("#f3c300", "#a1caf1", "#be0032", "#8db600", "#e68fac", "#0067a5", "#f38400", "#222222", 
+  "#b3446c", "#2b3d26", "#dcd300",  "#875692", "#848482", "#c2b280", "#882d17", "#654522", "#e25822",
+  "#008856", "#f99379", "#604e97", "#f6a600") # from Polychrome pallete
+############################# Function
+
+```
+
+# FUNS
+
+```{r}
+
+FUN_pie_map <- function(samples,
+                        clusters, 
+                        raster_layer, 
+                        # layer_name = 'bio_12',
+                        trait = NULL, # 2 column, site and trait (in this order)
+  
+  			ibd.dt = NULL, # 2 column dataframe, pop1 and pop2 columns
+                        ibd.line_alpha = 0.6,
+                        ibd.line_color = 'black',
+  
+  			colors = wes_palettes[["FantasticFox1"]][2:5], # should match the number of clusters
+                        pallete_num = 1022614,
+                        pallete_reverse = F,
+                        mapcolor_lim = NULL, # c(MIN, MAX)
+                        
+                        pie.size = 10,
+                        pie_alpha = 0.6,
+                                            
+                        
+                        rescale.pie = c(0.3, 1, 10),
+                        pop.labels = F,
+                        legend_map_title = 'Precipitation',
+                        legend_pie_title = 'Clusters',
+                        legend_position_pie.x = 0,
+                        legend_position_pie.y = 0,
+                        legend_position = 'right'
+                        ) {
+  # browser()
+  
+  if(is.null(trait)){ # create blank trait if there is no trait
+    trait = data.frame(site = clusters$site,
+                       trait = pie.size)
+  } 
+  
+  # Process cluster info by population
+  clusters.by.pop <-
+    clusters %>%
+    dplyr::select(-sample) %>% 
+    dplyr::group_by(site) %>%
+    dplyr::summarise_all(mean) %>%
+    dplyr::left_join(samples[,c('site', 'latitude', 'longitude')] %>% unique, by = 'site') %>%
+    dplyr::left_join(trait, by = 'site') %>% # Join with trait
+    dplyr::rename(trait = colnames(trait)[2])
+  
+  # Function to scale TajimaD values to consistent radius range
+#   scale_tajima_to_radius <- function(tajima_values, 
+# 				    input_range = c(-1, 1),     # Known TajimaD range
+# 				    output_range = c(0.3, 1.5)) { # Desired radius range
+# 	 
+# 	 # Linear scaling formula: (x - min_in) / (max_in - min_in) * (max_out - min_out) + min_out
+# 	 scaled_values <- (tajima_values - input_range[1]) / 
+# 		                  (input_range[2] - input_range[1]) * 
+# 				                   (output_range[2] - output_range[1]) + 
+# 						                    output_range[1]
+# 							    
+# 							    return(scaled_values)
+#   } 
+# 
+#   # Apply consistent scaling to trait values
+#    clusters.by.pop$trait_scaled <- scale_tajima_to_radius(clusters.by.pop$trait, 
+# 						  #trait_input_range, 
+# 						  #trait_output_range
+#    						  c(-1,1),
+# 						  c(0.01, 0.2)
+#    							) 
+#   # Get extent of the raster
+#   ext <- extent(raster_layer) # for extracting boarders of GIS
+  
+#  message(trait %>% str) 
+ # message(trait[[2]] %>% range)
+  # return(clusters.by.pop)
+
+  # Plot
+  gPlot <-
+    ggplot() +
+    # Mao
+    layer_spatial(raster_layer, aes(fill = after_stat(band1))) +
+    scale_fill_colorhex_c(na.value = NA, palette = pallete_num, reverse = pallete_reverse, limits = mapcolor_lim) +
+    labs(fill = legend_map_title) +
+    
+    ggnewscale::new_scale_fill() + # refresh color scale
+    
+    # Pop structyre
+      geom_scatterpie(data = clusters.by.pop, 
+                      aes(x = longitude, y = latitude, group = site
+                          , r = trait
+                          ),
+                          cols = grep('C[0-9]+', colnames(clusters), value = T),
+                          color = 'black',
+                          alpha = pie_alpha
+                          #,pie_scale = pie.size
+                          ) + 
+	#geom_scatterpie_legend(clusters.by.pop$trait, x = ext@xmin, y = ext@ymin, n=3) + #  labeller=function(x) 1000*x^2)
+      scale_fill_manual(values = colors) +
+      # ID
+      
+       # geom_text(data = clusters.by.pop,
+                 # aes(x = longitude, y = latitude, label = round(trait, 2) ),
+                 # color = 'white',
+                 # size = 2) +
+
+      theme_bw() +
+      labs(fill  = legend_pie_title) +
+      theme(legend.position = legend_position) #+
+      # geom_scatterpie_legend(clusters.by.pop$trait, x = legend_position_pie.x, y = legend_position_pie.y)
+  
+  # Add labels
+  if(pop.labels){ 
+    
+    gPlot <-
+      gPlot + 
+        geom_text(data = clusters.by.pop, 
+                  aes(x = longitude, y = latitude, label = site), 
+                  alpha = pie_alpha) 
+    
+    }
+  
+  if(!is.null(ibd.dt)){
+    # IBD/IBE
+    gPlot <-
+      gPlot +
+      lapply(1:nrow(ibd.dt), function(i){
+          # geom_encircle(data = clusters.by.pop %>% dplyr::filter(site %in% pair), 
+                        # aes(x = longitude, y = latitude),
+                        # color = 'black', spread = 0.0000001, alpha = 0.2, expand = 0.001)
+          geom_line(data = clusters.by.pop %>% dplyr::filter(site %in% c(ibd.dt[i,]$pop1, ibd.dt[i,]$pop2) ),
+                    aes(x = longitude, y = latitude),
+                    color = ibd.line_color,
+                    alpha = ibd.line_alpha
+                    )
+      })
+  }
+  
+  return(gPlot)
+}
+```
+
+
+# SCALE PI diversity together
+
+```{r}
+# Load Pi diversity 
+pi_diversity_HS <- fread(PI_DIVERSITY,
+		     colClasses = c("site" = "character")) %>%
+        dplyr::mutate(species = 'HS')
+
+PI_DIVERSITY_HB = '/data/PopGenPipe/0_GS_Bulbosum_results/tables/Pi_diversity.tsv'
+pi_diversity_HB <- fread(PI_DIVERSITY_HB,
+		     colClasses = c("site" = "character")) %>%
+        dplyr::mutate(species = 'HB')
+
+pi_diversity_join <- 
+  rbind(pi_diversity_HS, pi_diversity_HB) %>%
+  dplyr::mutate(PI_scaled = PI %>% scales::rescale(c(0.03, 0.1)))
+
+```
+
+# MAIN
+
+## Spontaneum
+```{r dpi = 300}
+################################# MAIN
+# Load raster stack from qs object
+raster_layer <- brick(RASTER_LAYER)
+					message(raster_layer %>% str)
+# Load SAMPLES
+samples <- fread(SAMPLES,
+                 colClasses = c("site" = "character", 
+                                'sample' = 'character',
+                                'latitude' = 'numeric',
+                                'longitude' = 'numeric'))
+# Load CLUSTERS
+clusters <- fread(CLUSTERS,
+                  colClasses = c("site" = "character"))
+Nclust = nrow(clusters) - 2
+# Load IBD
+ibd.dt <- fread(IBD,
+		colClasses = c("pop1" = "character",
+			      "pop2" = "character"))
+# Load TajimaD
+tajima <- fread(TAJIMA,
+		colClasses = c("site" = "character"))
+
+rlayer <- raster_layer[[bio]]  # Extract the layer by name
+
+# Diversity
+gDiversity <-
+     FUN_pie_map(samples,
+                clusters,
+                rlayer,
+
+                ibd.dt = ibd.dt,
+                ibd.line_alpha = IBD_ALPHA,
+                ibd.line_color = IBD_COLOR,
+
+                trait = pi_diversity_join %>% 
+                  dplyr::filter(species == 'HS') %>%
+                  dplyr::select(site, PI_scaled),
+                pie.size = PIE_SIZE,
+                pie_alpha = PIE_ALPHA,
+                colors = my.colors[1:Nclust],
+
+                pallete_num = PALLETE_MAP,
+                pallete_reverse = PALLETE_MAP_reverse
+    #TODO make legend properly, maybe on top
+    )
+gDiversity
+```
+
+## Bulbosum
+
+```{r dpi = 300}
+# SPONTANEUM
+SAMPLES = '/data/PopGenPipe/0_GS_Bulbosum_results/Metadata_filtered_arranged.tsv'
+CLUSTERS = '/data/PopGenPipe/0_GS_Bulbosum_results/tables/SNMF_clusters_K3.tsv'
+RASTER_LAYER = '/data/PopGenPipe/0_GS_Bulbosum_results/intermediate/Climate_present_RasterStack.grd'
+IBD = '/data/PopGenPipe/0_GS_Bulbosum_results/tables/IBD_notIsolated.tsv'
+TAJIMA = '/data/PopGenPipe/0_GS_Bulbosum_results/tables/TajimaD.tsv'
+
+
+################################# MAIN
+# Load raster stack from qs object
+raster_layer <- brick(RASTER_LAYER)
+					message(raster_layer %>% str)
+# Load SAMPLES
+samples <- fread(SAMPLES,
+                 colClasses = c("site" = "character", 
+                                'sample' = 'character',
+                                'latitude' = 'numeric',
+                                'longitude' = 'numeric'))
+# Load CLUSTERS
+clusters <- fread(CLUSTERS,
+                  colClasses = c("site" = "character"))
+Nclust = nrow(clusters) - 2
+# Load IBD
+ibd.dt <- fread(IBD,
+		colClasses = c("pop1" = "character",
+			      "pop2" = "character"))
+# Load TajimaD
+tajima <- fread(TAJIMA,
+		colClasses = c("site" = "character"))
+
+rlayer <- raster_layer[[bio]]  # Extract the layer by name
+
+# Diversity
+gDiversity_HB <-
+     FUN_pie_map(samples,
+                clusters,
+                rlayer,
+
+                ibd.dt = ibd.dt,
+                ibd.line_alpha = IBD_ALPHA,
+                ibd.line_color = IBD_COLOR,
+
+                trait = pi_diversity_join %>% 
+                  dplyr::filter(species == 'HS') %>%
+                  dplyr::select(site, PI_scaled),
+                pie.size = PIE_SIZE,
+                pie_alpha = PIE_ALPHA,
+                colors = my.colors[1:Nclust],
+
+                pallete_num = PALLETE_MAP,
+                pallete_reverse = PALLETE_MAP_reverse
+    #TODO make legend properly, maybe on top
+    )
+gDiversity_HB
+
+```
+
+
+

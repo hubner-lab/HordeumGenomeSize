@@ -1,0 +1,257 @@
+---
+title: "Mantel_GEN_ENV_GEO"
+output: html_document
+date: "2025-01-29"
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+library(dplyr)
+library(data.table)
+library(parallel)
+library(vegan) # for Mantel test
+library(stringr)
+library(geosphere) # distm function
+```
+
+
+# Code rewritten by claude
+
+```{r}
+# Complete function for Mantel analysis and pie chart visualization
+analyze_mantel_with_pie <- function(clusters_file, env_file, geo_file, SELECTED_BIOS) {
+  # Read and prepare data
+  geo_raw <- fread(geo_file)
+  
+  # Check and standardize geographic column names
+  geo_cols <- colnames(geo_raw)
+  
+  # Find latitude column (case-insensitive)
+  lat_col <- geo_cols[grepl("^lat", geo_cols, ignore.case = TRUE)]
+  if (length(lat_col) == 0) {
+    stop("No latitude column found. Expected column names containing 'lat' (case-insensitive)")
+  }
+  if (length(lat_col) > 1) {
+    warning("Multiple latitude columns found: ", paste(lat_col, collapse = ", "), 
+            ". Using the first one: ", lat_col[1])
+    lat_col <- lat_col[1]
+  }
+  
+  # Find longitude column (case-insensitive)
+  lon_col <- geo_cols[grepl("^lon", geo_cols, ignore.case = TRUE)]
+  if (length(lon_col) == 0) {
+    stop("No longitude column found. Expected column names containing 'lon' (case-insensitive)")
+  }
+  if (length(lon_col) > 1) {
+    warning("Multiple longitude columns found: ", paste(lon_col, collapse = ", "), 
+            ". Using the first one: ", lon_col[1])
+    lon_col <- lon_col[1]
+  }
+  
+  # Extract coordinates in the correct order for distm() (longitude first, then latitude)
+  geo <- geo_raw %>%
+    dplyr::select(longitude = all_of(lon_col), latitude = all_of(lat_col))
+  
+  # Check for missing values
+  if (any(is.na(geo))) {
+    warning("Missing values found in geographic coordinates")
+    geo <- na.omit(geo)
+  }
+  
+  cat("Geographic data summary:\n")
+  cat("Longitude range:", range(geo$longitude), "\n")
+  cat("Latitude range:", range(geo$latitude), "\n")
+  
+  env <- fread(env_file) %>% 
+    dplyr::select(!!SELECTED_BIOS) %>%
+    scale()  # Standardize environmental variables
+  
+  clust <- fread(clusters_file)
+  
+  # Calculate distance matrices
+  env_dist <- vegdist(env,
+                      method = "euclidean",
+                      binary = FALSE, 
+                      diag = FALSE, 
+                      upper = FALSE,
+                      na.rm = FALSE)
+  
+  clust_dist <- vegdist(clust %>% dplyr::select(-sample, -site),
+                        method = 'hellinger')
+  
+  geo_dist <- distm(geo, fun = distVincentyEllipsoid)
+  
+  # Convert geographic distance matrix to dist object
+  # geo_dist <- as.dist(geo_dist)
+  
+  # Perform Mantel tests
+  # Simple Mantel tests
+  ibd_full <- mantel(clust_dist, 
+                     geo_dist,
+                     method = 'pearson',
+                     permutations = 999)
+  
+  ibe_full <- mantel(clust_dist, 
+                     env_dist,
+                     method = 'pearson',
+                     permutations = 999)
+  
+  # Partial Mantel tests
+  ibd_partial <- mantel.partial(clust_dist, 
+                                geo_dist,
+                                env_dist,
+                                method = 'pearson',
+                                permutations = 999)
+  
+  ibe_partial <- mantel.partial(clust_dist,
+                                env_dist,
+                                geo_dist,
+                                method = 'pearson',
+                                permutations = 999)
+  
+  # Calculate variance components
+  # Convert correlations to R-squared (proportion of variance explained)
+  r2_geo_total <- max(0, ibd_full$statistic^2)  # Total variance explained by geography
+  r2_env_total <- max(0, ibe_full$statistic^2)  # Total variance explained by environment
+  r2_geo_pure <- max(0, ibd_partial$statistic^2)  # Pure geographic effect
+  r2_env_pure <- max(0, ibe_partial$statistic^2)  # Pure environmental effect
+  
+  # Calculate shared variance (intersection)
+  r2_shared <- max(0, r2_geo_total + r2_env_total - r2_geo_pure - r2_env_pure)
+  
+  # Calculate unexplained variance
+  r2_total_explained <- r2_geo_pure + r2_env_pure + r2_shared
+  r2_unexplained <- max(0, 1 - r2_total_explained)
+  
+  # Ensure all components are non-negative and sum to 1
+  total_check <- r2_geo_pure + r2_env_pure + r2_shared + r2_unexplained
+  if (abs(total_check - 1) > 0.01) {
+    warning("Variance components don't sum to 1. Normalizing...")
+    r2_geo_pure <- r2_geo_pure / total_check
+    r2_env_pure <- r2_env_pure / total_check
+    r2_shared <- r2_shared / total_check
+    r2_unexplained <- r2_unexplained / total_check
+  }
+  
+  # Create results summary
+  results <- list(
+    mantel_tests = list(
+      ibd_full = ibd_full,
+      ibe_full = ibe_full,
+      ibd_partial = ibd_partial,
+      ibe_partial = ibe_partial
+    ),
+    variance_components = list(
+      geo_pure = r2_geo_pure,
+      env_pure = r2_env_pure,
+      shared = r2_shared,
+      unexplained = r2_unexplained
+    ),
+    distance_matrices = list(
+      genetic = clust_dist,
+      geographic = geo_dist,
+      environmental = env_dist
+    )
+  )
+  
+  return(results)
+}
+
+# Modified version with split labels and color legend
+create_variance_pie_ggpubr <- function(results, save_plot = FALSE, filename = "variance_pie.png") {
+  # Extract components
+  geo_pure <- results$variance_components$geo_pure
+  env_pure <- results$variance_components$env_pure
+  shared <- results$variance_components$shared
+  unexplained <- results$variance_components$unexplained
+  
+  # Prepare data
+  pie_data <- data.frame(
+    component = c("Geography Only", "Environment Only", "Geography × Environment", "Unexplained"),
+    value = c(geo_pure, env_pure, shared, unexplained),
+    stringsAsFactors = FALSE
+  )
+  
+  # Filter small values
+  pie_data <- pie_data[pie_data$value > 0.001, ]
+  pie_data$percentage <- pie_data$value / sum(pie_data$value) * 100
+  
+  # Create percentage labels only for the slices
+  pie_data$percent_label <- sprintf("%.1f%%", pie_data$percentage)
+  
+  # Define colors
+  colors <- c("#56B4E9", "#E69F00", "#9B59B6", "#999999")[1:nrow(pie_data)]
+  
+  # Plot using ggpubr::ggpie with modifications
+  p <- ggpubr::ggpie(
+    data = pie_data,
+    x = "value",                       # Column containing values
+    label = "percent_label",           # Only percentage labels on slices
+    fill = "component",                # Column for fill colors
+    color = "white",                   # Border color
+    palette = colors,                  # Color palette
+    lab.pos = "in",                    # Label position inside slices
+    lab.font = c(4, "bold", "black")   # Label font settings (white for visibility)
+  ) +
+    theme(
+      plot.title = element_blank(),      # Remove title completely
+      plot.subtitle = element_blank(),   # Remove subtitle completely
+      legend.position = "right",         # Position legend on the right
+      legend.title = element_blank(),    # Remove legend title
+      legend.text = element_text(size = 10),  # Legend text size
+      panel.background = element_blank(),
+      plot.background = element_blank()
+    ) +
+    guides(fill = guide_legend(title = NULL))  # Ensure no legend title
+  
+  if (save_plot) {
+    ggsave(filename, plot = p, width = 10, height = 8, dpi = 300)
+  }
+  
+  print(p)
+  
+  # Console breakdown
+  cat("\n=== Classical Pie Chart Variance Breakdown ===\n")
+  for (i in 1:nrow(pie_data)) {
+    cat(sprintf("%s: %.3f (%.1f%%)\n", 
+                pie_data$component[i], 
+                pie_data$value[i], 
+                pie_data$percentage[i]))
+  }
+  cat(sprintf("Total: %.3f (100.0%%)\n", sum(pie_data$value)))
+  
+  return(p)
+}
+
+```
+
+# Bulbosum
+
+```{r dpi = 300}
+# Define file paths
+CLUSTERS <- '/data/PopGenPipe/Hbulb_hap4_MISS03_LD02_results/tables/SNMF_clusters_K3.tsv'
+ENV <- '/data/PopGenPipe/Hbulb_hap4_MISS03_LD02_results/tables/Climate_present_region.tsv'
+GEO <- '/data/PopGenPipe/data/Hbulb_metadata.f.traits.tsv'
+SELECTED_BIOS = c('bio_1', 'bio_2', 'bio_3', 'bio_4', 'bio_7', 'bio_12', 'bio_15')
+
+# Run analysis
+results <- analyze_mantel_with_pie(CLUSTERS, ENV, GEO, SELECTED_BIOS)
+
+# Create pie chart with overlapping slices
+pie_plot <- create_variance_pie_ggpubr(results)
+```
+
+# Spontaneum
+
+```{r dpi = 300}
+# Define file paths
+CLUSTERS <- '/data/PopGenPipe/0_GS_Spontaneum_results/tables/SNMF_clusters_K3.tsv'
+ENV <- '/data/PopGenPipe/0_GS_Spontaneum_results/tables/Climate_present_region.tsv'
+GEO <- '/data/PopGenPipe/data/Hspon_metadata_traits_ed.tsv'
+SELECTED_BIOS = c('bio_1', 'bio_2', 'bio_3', 'bio_4', 'bio_7', 'bio_12', 'bio_15')
+# SELECTED_BIOS = setdiff(colnames(fread(ENV)), 'bio_14' )
+# Run analysis
+results <- analyze_mantel_with_pie(CLUSTERS, ENV, GEO, SELECTED_BIOS)
+# Create pie chart with overlapping slices
+pie_plot <- create_variance_pie_ggpubr(results)
+```
